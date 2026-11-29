@@ -26,7 +26,28 @@
     <div class="metric" data-k="requests_per_second"><div class="k">Requests / sec</div><div class="v" id="m_rps">—</div><canvas></canvas></div>
     <div class="metric" data-k="latency_p95_seconds"><div class="k">p95 latency</div><div class="v" id="m_p95">—</div><canvas></canvas></div>
     <div class="metric" data-k="error_ratio_5xx"><div class="k">5xx error rate</div><div class="v" id="m_err">—</div><canvas></canvas></div>
-    <div class="metric" data-k="scrape_up"><div class="k">Shop scrape</div><div class="v" id="m_up">—</div><canvas></canvas></div>
+    <div class="metric" data-k="cpu_max"><div class="k">Peak host CPU</div><div class="v" id="m_cpu">—</div><canvas></canvas></div>
+  </div>
+
+  <!-- live telemetry line charts -->
+  <div class="card" style="margin-bottom:18px">
+    <div class="hd"><h2>Live telemetry</h2><span class="note">Prometheus + Zabbix · updates every 2s · <a id="grafanaLink2" href="#" target="_blank" rel="noreferrer">open in Grafana ↗</a></span></div>
+    <div class="bd charts">
+      <div class="chart"><div class="ctitle">Traffic — requests/sec &amp; p95 latency (ms)</div><canvas id="ch_traffic"></canvas>
+        <div class="legend"><span><i style="background:#5b8cff"></i>req/s</span><span><i style="background:#f5b53d"></i>p95 ms</span></div></div>
+      <div class="chart"><div class="ctitle">CPU per host (%)</div><canvas id="ch_cpu"></canvas>
+        <div class="legend"><span><i style="background:#5b8cff"></i>Frontend</span><span><i style="background:#8b5cff"></i>Backend</span><span><i style="background:#2fd480"></i>Database</span></div></div>
+      <div class="chart"><div class="ctitle">5xx error rate (%)</div><canvas id="ch_err"></canvas>
+        <div class="legend"><span><i style="background:#ff5d6c"></i>errors</span></div></div>
+    </div>
+  </div>
+
+  <!-- embedded Grafana dashboard -->
+  <div class="card" style="margin-bottom:18px">
+    <div class="hd"><h2>Grafana · infrastructure dashboard</h2><span class="note"><a id="grafanaLink3" href="#" target="_blank" rel="noreferrer">open full dashboard ↗</a></span></div>
+    <div class="bd" style="padding:0">
+      <iframe id="grafanaFrame" title="Grafana dashboard" style="width:100%;height:560px;border:0;border-radius:0 0 14px 14px;background:#0b0f1a" loading="lazy"></iframe>
+    </div>
   </div>
 
   <div class="grid">

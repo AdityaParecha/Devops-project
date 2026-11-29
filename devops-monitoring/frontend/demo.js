@@ -208,9 +208,12 @@ async function restoreAll(){
 }
 
 /* ---------------- live metrics + charts ---------------- */
-function pushSeries(k,v){ (state.series[k]=state.series[k]||[]).push(v==null?0:v); if(state.series[k].length>40) state.series[k].shift(); }
+const MAXPTS=60;
+const hist={rps:[],p95ms:[],errpct:[],cpuMax:[],Frontend:[],Backend:[],Database:[]};
+function push(k,v){ hist[k].push(v==null?0:v); if(hist[k].length>MAXPTS) hist[k].shift(); }
+
 function spark(canvas, arr, color){
-  const dpr=window.devicePixelRatio||1, w=canvas.clientWidth, h=canvas.clientHeight;
+  const dpr=devicePixelRatio||1, w=canvas.clientWidth, h=canvas.clientHeight;
   canvas.width=w*dpr; canvas.height=h*dpr; const c=canvas.getContext('2d'); c.scale(dpr,dpr);
   c.clearRect(0,0,w,h); if(arr.length<2) return;
   const mx=Math.max(...arr,0.0001), step=w/(arr.length-1);
@@ -218,26 +221,65 @@ function spark(canvas, arr, color){
   c.strokeStyle=color; c.lineWidth=1.6; c.stroke();
   c.lineTo(w,h); c.lineTo(0,h); c.closePath(); c.fillStyle=color+'22'; c.fill();
 }
+/* multi-series line chart with grid. series:[{data,color,norm?}] (norm = fixed y-max) */
+function drawLine(canvas, series){
+  const dpr=devicePixelRatio||1, w=canvas.clientWidth, h=canvas.clientHeight, pad=5;
+  canvas.width=w*dpr; canvas.height=h*dpr; const c=canvas.getContext('2d'); c.scale(dpr,dpr);
+  c.clearRect(0,0,w,h);
+  c.strokeStyle='rgba(255,255,255,.06)'; c.lineWidth=1;
+  for(let i=1;i<4;i++){const y=h*i/4;c.beginPath();c.moveTo(0,y);c.lineTo(w,y);c.stroke();}
+  series.forEach(s=>{
+    const d=s.data; if(d.length<2) return;
+    const mx=s.norm||Math.max(...d,0.0001), step=w/(d.length-1);
+    c.beginPath();
+    d.forEach((v,i)=>{const x=i*step,y=h-pad-(Math.min(v,mx)/mx)*(h-2*pad); i?c.lineTo(x,y):c.moveTo(x,y);});
+    c.strokeStyle=s.color; c.lineWidth=2; c.stroke();
+    c.lineTo((d.length-1)*step,h); c.lineTo(0,h); c.closePath(); c.fillStyle=s.color+'18'; c.fill();
+  });
+}
+
 async function loadMetrics(){
   try{
     const d=await api('/api/demo/metrics');
     const m=d.metrics||{};
-    const rps=m.requests_per_second, p95=m.latency_p95_seconds, err=m.error_ratio_5xx, up=m.scrape_up;
+    const rps=m.requests_per_second, p95=m.latency_p95_seconds, err=m.error_ratio_5xx;
     $('m_rps').textContent=rps==null?'0.0':rps.toFixed(1);
     $('m_p95').innerHTML=p95==null?'—':(p95<1?`${Math.round(p95*1000)}<small> ms</small>`:`${p95.toFixed(2)}<small> s</small>`);
     $('m_err').innerHTML=err==null?'0.0<small> %</small>':`${(err*100).toFixed(1)}<small> %</small>`;
-    $('m_up').textContent=up===1?'UP':(up==null?'—':'DOWN');
     setAlert('latency_p95_seconds', p95!=null && p95>1.0);
     setAlert('error_ratio_5xx', err!=null && err>0.05);
-    setAlert('scrape_up', up!==1);
-    pushSeries('requests_per_second',rps); pushSeries('latency_p95_seconds',p95);
-    pushSeries('error_ratio_5xx',err); pushSeries('scrape_up',up);
-    const colors={requests_per_second:'#5b8cff',latency_p95_seconds:'#f5b53d',error_ratio_5xx:'#ff5d6c',scrape_up:'#2fd480'};
-    document.querySelectorAll('.metric').forEach(el=>{const k=el.dataset.k; spark(el.querySelector('canvas'),state.series[k]||[],colors[k]);});
+    push('rps',rps); push('p95ms',p95==null?0:p95*1000); push('errpct',err==null?0:err*100);
     const healthy=d.shop_healthy;
     $('shopState').textContent=healthy?'Shop healthy':'Shop unhealthy';
     $('shopPill').className='pill'+(healthy?'':' bad');
+    drawCharts();
   }catch(e){ /* keep last values */ }
+}
+
+async function loadHosts(){
+  try{
+    const o=await api('/api/overview');
+    const srv=o.servers||{};
+    const read=k=>{const v=srv[k]?.metrics?.cpu_utilization?.value; return v==null?0:Number(v);};
+    const f=read('frontend'), b=read('backend'), db=read('database');
+    push('Frontend',f); push('Backend',b); push('Database',db);
+    const peak=Math.max(f,b,db);
+    $('m_cpu').innerHTML=`${peak.toFixed(1)}<small> %</small>`;
+    setAlert('cpu_max', peak>85);
+    push('cpuMax',peak);
+    drawCharts();
+  }catch(e){ /* keep last */ }
+}
+
+function drawCharts(){
+  // metric-tile sparklines
+  const sp={requests_per_second:['rps','#5b8cff'],latency_p95_seconds:['p95ms','#f5b53d'],
+            error_ratio_5xx:['errpct','#ff5d6c'],cpu_max:['cpuMax','#2fd480']};
+  document.querySelectorAll('.metric').forEach(el=>{const k=el.dataset.k; if(sp[k]) spark(el.querySelector('canvas'),hist[sp[k][0]],sp[k][1]);});
+  // big line charts
+  drawLine($('ch_traffic'),[{data:hist.rps,color:'#5b8cff'},{data:hist.p95ms,color:'#f5b53d'}]);
+  drawLine($('ch_cpu'),[{data:hist.Frontend,color:'#5b8cff',norm:100},{data:hist.Backend,color:'#8b5cff',norm:100},{data:hist.Database,color:'#2fd480',norm:100}]);
+  drawLine($('ch_err'),[{data:hist.errpct,color:'#ff5d6c'}]);
 }
 function setAlert(k, on){ const el=document.querySelector(`.metric[data-k="${k}"]`); if(el) el.classList.toggle('alert',!!on); }
 
@@ -255,13 +297,23 @@ async function loadLogs(){
 
 /* ---------------- grafana link ---------------- */
 async function initGrafana(){
-  try{ const g=await api('/api/integrations'); const url=g.grafana?.url||g.grafana?.dashboard_url; if(url) $('grafanaLink').href=url; else $('grafanaLink').style.display='none'; }
-  catch(e){ $('grafanaLink').style.display='none'; }
+  try{
+    const g=await api('/api/integrations');
+    const dash=g.grafana?.dashboard_url||g.grafana?.url;
+    [$('grafanaLink'),$('grafanaLink2'),$('grafanaLink3')].forEach(a=>{ if(!a) return; if(dash) a.href=dash; else a.style.display='none'; });
+    const frame=$('grafanaFrame');
+    if(frame && dash && /\/d\//.test(dash)){
+      frame.src=dash+(dash.includes('?')?'&':'?')+'kiosk&theme=dark&refresh=30s';
+    }else if(frame){
+      frame.closest('.card').style.display='none';
+    }
+  }catch(e){ [$('grafanaLink'),$('grafanaLink2'),$('grafanaLink3')].forEach(a=>a&&(a.style.display='none')); const f=$('grafanaFrame'); if(f) f.closest('.card').style.display='none'; }
 }
 
 /* ---------------- boot ---------------- */
 $('restoreAllBtn').onclick=restoreAll;
 loadScenarios().catch(e=>{$('scnNote').textContent='failed';toast(e.message,'error');});
-initGrafana(); loadMetrics(); loadLogs();
+initGrafana(); loadMetrics(); loadHosts(); loadLogs();
 setInterval(loadMetrics,2000);
+setInterval(loadHosts,2500);
 setInterval(loadLogs,3000);

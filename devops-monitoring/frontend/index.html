@@ -10,11 +10,11 @@
 <div class="shell">
   <aside class="sidebar">
     <div class="brand"><div class="brand-mark">A</div><div><strong>OpsPilot</strong><small>AI DEVOPS PLATFORM</small></div></div>
-    <nav><a class="active" href="#overview">◫ <span>Overview</span></a><a href="#servers">▦ <span>Infrastructure</span></a><a href="#agent">✧ <span>AI Agent</span></a><a href="#activity">≋ <span>Activity & Logs</span></a></nav>
+    <nav><a class="active" href="#overview">◫ <span>Overview</span></a><a href="#servers">▦ <span>Infrastructure</span></a><a href="#agent">✧ <span>AI Agent</span></a><a href="#activity">≋ <span>Activity & Logs</span></a><a href="/demo">⚡ <span>Chaos Control Center</span></a></nav>
     <div class="sidebar-bottom"><span class="pulse"></span><div><b>Monitoring active</b><small>Zabbix · Loki · SSH</small></div></div>
   </aside>
   <main class="main">
-    <header class="topbar"><div><div class="eyebrow">OPERATIONS / CONTROL CENTER</div><h1>Infrastructure overview</h1><p>Observe incidents, investigate with AI, and approve safe remediation.</p></div><div class="top-actions"><span class="live-pill"><i></i> LIVE MONITORING</span><button class="btn btn-quiet" id="refreshBtn">↻ Refresh</button></div></header>
+    <header class="topbar"><div><div class="eyebrow">OPERATIONS / CONTROL CENTER</div><h1>Infrastructure overview</h1><p>Observe incidents, investigate with AI, and approve safe remediation.</p></div><div class="top-actions"><span class="live-pill"><i></i> LIVE MONITORING</span><a class="btn btn-danger" href="/demo">⚡ Chaos Control Center</a><button class="btn btn-quiet" id="refreshBtn">↻ Refresh</button></div></header>
     <section class="integration-row" id="integrations">
       <div class="integration"><span class="integration-icon purple">Z</span><div><b>Zabbix</b><small id="zabbixState">Checking…</small></div><i class="dot" id="zabbixDot"></i></div>
       <div class="integration"><span class="integration-icon orange">L</span><div><b>Loki</b><small id="lokiState">Checking…</small></div><i class="dot" id="lokiDot"></i></div>
