@@ -64,9 +64,55 @@ class Settings:
     laya_timeout: int = int(os.getenv("LAYA_TIMEOUT", "300"))
 
     # SSH
-    ssh_user: str = os.getenv("SSH_USER", "aditya")
+    ssh_user: str = os.getenv("SSH_USER", "ubuntu")
     ssh_password: str = os.getenv("SSH_PASSWORD", "")
     ssh_key_file: str = os.getenv("SSH_KEY_FILE", "")
+
+    # Prometheus (shop metrics)
+    prometheus_url: str = os.getenv(
+        "PROMETHEUS_URL", "http://localhost:9090"
+    ).rstrip("/")
+    prometheus_job: str = os.getenv("PROMETHEUS_JOB", "shop")
+
+    # Infrastructure names used inside diagnostic and remediation commands.
+    # Defaults match the current AWS deployment; override per environment in .env.
+    app_container: str = os.getenv("APP_CONTAINER", "devops-demo-app")
+    db_container: str = os.getenv("DB_CONTAINER", "postgres")
+    db_user: str = os.getenv("DB_USER", "devops")
+    db_name: str = os.getenv("DB_NAME", "devops_demo")
+    db_port: int = int(os.getenv("DB_PORT", "5432"))
+    app_host: str = os.getenv("APP_HOST", "127.0.0.1")
+    app_port: int = int(os.getenv("APP_PORT", "8000"))
+    nginx_service: str = os.getenv("NGINX_SERVICE", "nginx")
+    monitoring_services: str = os.getenv(
+        "MONITORING_SERVICES", "zabbix-agent2 alloy"
+    )
+
+    # Tier 0 rule thresholds (overridable so the demo can tighten/loosen them).
+    cpu_threshold: float = float(os.getenv("CPU_THRESHOLD", "85"))
+    disk_threshold: float = float(os.getenv("DISK_THRESHOLD", "90"))
+    latency_p95_threshold: float = float(
+        os.getenv("LATENCY_P95_THRESHOLD", "1.0")
+    )
+    error_5xx_threshold: float = float(
+        os.getenv("ERROR_5XX_THRESHOLD", "0.05")
+    )
+    runaway_cpu_threshold: float = float(
+        os.getenv("RUNAWAY_CPU_THRESHOLD", "60")
+    )
+    runaway_mem_threshold: float = float(
+        os.getenv("RUNAWAY_MEM_THRESHOLD", "30")
+    )
+    long_query_seconds: int = int(os.getenv("LONG_QUERY_SECONDS", "20"))
+    large_tmp_mb: int = int(os.getenv("LARGE_TMP_MB", "200"))
+
+    @property
+    def app_health_url(self) -> str:
+        return f"http://{self.app_host}:{self.app_port}/api/health"
+
+    @property
+    def app_base_url(self) -> str:
+        return f"http://{self.app_host}:{self.app_port}"
 
     # Remediation policy
     automatic_remediation: bool = env_bool(
@@ -96,7 +142,7 @@ class Settings:
                     "FRONTEND_SSH_HOST", "localhost"
                 ),
                 "ssh_port": int(os.getenv(
-                    "FRONTEND_SSH_PORT", "2223"
+                    "FRONTEND_SSH_PORT", "22"
                 )),
             },
             "backend": {
@@ -108,7 +154,7 @@ class Settings:
                     "BACKEND_SSH_HOST", "localhost"
                 ),
                 "ssh_port": int(os.getenv(
-                    "BACKEND_SSH_PORT", "2222"
+                    "BACKEND_SSH_PORT", "22"
                 )),
             },
             "database": {
@@ -120,7 +166,7 @@ class Settings:
                     "DATABASE_SSH_HOST", "localhost"
                 ),
                 "ssh_port": int(os.getenv(
-                    "DATABASE_SSH_PORT", "2224"
+                    "DATABASE_SSH_PORT", "22"
                 )),
             },
         }

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chaos Control Center · AI DevOps</title>
+<link rel="stylesheet" href="/static/demo.css">
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div class="title">
+      <div class="eyebrow">AIOPS · LIVE DEMO</div>
+      <h1>Chaos Control Center</h1>
+      <p>Launch a real fault, watch the self-healing agent detect, fix and verify it — live.</p>
+    </div>
+    <div class="top-actions">
+      <span class="pill" id="shopPill"><i></i> <span id="shopState">Checking shop…</span></span>
+      <a class="btn ghost sm" id="grafanaLink" href="#" target="_blank" rel="noreferrer">Open Grafana ↗</a>
+      <a class="btn ghost sm" href="/" >Dashboard</a>
+      <button class="btn danger sm" id="restoreAllBtn">↺ Restore everything</button>
+    </div>
+  </div>
+
+  <!-- live metrics -->
+  <div class="metrics" id="metrics">
+    <div class="metric" data-k="requests_per_second"><div class="k">Requests / sec</div><div class="v" id="m_rps">—</div><canvas></canvas></div>
+    <div class="metric" data-k="latency_p95_seconds"><div class="k">p95 latency</div><div class="v" id="m_p95">—</div><canvas></canvas></div>
+    <div class="metric" data-k="error_ratio_5xx"><div class="k">5xx error rate</div><div class="v" id="m_err">—</div><canvas></canvas></div>
+    <div class="metric" data-k="scrape_up"><div class="k">Shop scrape</div><div class="v" id="m_up">—</div><canvas></canvas></div>
+  </div>
+
+  <div class="grid">
+    <!-- left: scenarios -->
+    <div class="card">
+      <div class="hd"><h2>Scenario library</h2><span class="note" id="scnNote">loading…</span></div>
+      <div class="bd">
+        <div class="filters" id="filters"></div>
+        <div class="scn-grid" id="scnGrid"></div>
+      </div>
+    </div>
+
+    <!-- right: agent console -->
+    <div class="card">
+      <div class="hd"><h2>Self-healing agent</h2><span class="note">Observe → Reason → Plan → Approve → Verify</span></div>
+      <div class="bd console">
+        <div class="stage" id="stage">
+          <div class="st" data-s="0"><b>Inject</b><small>fault</small></div>
+          <div class="st" data-s="1"><b>Observe</b><small>SSH·Prom·Loki</small></div>
+          <div class="st" data-s="2"><b>Reason</b><small>rules·LLM</small></div>
+          <div class="st" data-s="3"><b>Plan</b><small>allowlist</small></div>
+          <div class="st" data-s="4"><b>Approve</b><small>human</small></div>
+          <div class="st" data-s="5"><b>Verify</b><small>health</small></div>
+        </div>
+        <div id="agentBody">
+          <div class="empty">Pick a scenario on the left and press <b>Launch</b> to start the loop.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid" style="margin-top:18px">
+    <div class="card">
+      <div class="hd"><h2>Live logs</h2><span class="note">Loki · last 15 min</span></div>
+      <div class="bd"><div class="stream" id="logs"><div class="empty">Loading logs…</div></div></div>
+    </div>
+    <div class="card">
+      <div class="hd"><h2>Event timeline</h2><span class="note" id="tlCount">0 events</span></div>
+      <div class="bd"><div class="tl" id="tl"><div class="empty">No activity yet.</div></div></div>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="/static/demo.js"></script>
+</body>
+</html>

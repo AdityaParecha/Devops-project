@@ -1,29 +1,297 @@
 <!doctype html>
-<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>DevOps Demo Shop</title>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nimbus — DevOps Demo Shop</title>
 <style>
-body{margin:0;background:#f5f7fb;color:#172033;font-family:system-ui,sans-serif}header{background:#172033;color:white;padding:24px 6%}main{max-width:1050px;margin:25px auto;padding:0 18px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px}.card{background:white;padding:20px;border-radius:12px;box-shadow:0 2px 10px #0000000d;margin-bottom:15px}.stat{font-size:28px;font-weight:700}button{background:#172033;color:white;border:0;border-radius:7px;padding:9px 14px}select,input{padding:9px;border:1px solid #ccd2dc;border-radius:7px}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px;border-bottom:1px solid #eee}.ok{color:#16803a}.bad{color:#b42318}.muted{color:#667085}
-</style></head><body>
-<header><h1>DevOps Demo Shop</h1><div>Simple workload for monitoring, incident detection and autonomous remediation.</div></header>
-<main>
-<div class="grid">
-<div class="card"><div class="muted">Products</div><div id="products" class="stat">-</div></div>
-<div class="card"><div class="muted">Orders</div><div id="orders" class="stat">-</div></div>
-<div class="card"><div class="muted">Revenue</div><div id="revenue" class="stat">-</div></div>
-<div class="card"><div class="muted">Service</div><div id="health" class="stat">...</div></div>
-</div>
-<div class="card"><h2>Create order</h2><div class="row"><select id="product"></select><input id="qty" type="number" min="1" max="20" value="1"><button onclick="order()">Create order</button><span id="msg" class="muted"></span></div></div>
-<div class="card"><h2>Recent orders</h2><table><thead><tr><th>ID</th><th>Product</th><th>Qty</th><th>Total</th><th>Created</th></tr></thead><tbody id="table"></tbody></table></div>
-<div class="card"><h2>Fault injection</h2><div class="muted">Controlled test endpoints. These intentionally create observable incidents.</div>
-<p><a href="/api/fault/slow?seconds=5" target="_blank">Slow</a> &nbsp; <a href="/api/fault/error" target="_blank">500 error</a> &nbsp; <a href="/api/fault/cpu?seconds=10" target="_blank">CPU</a> &nbsp; <a href="/api/fault/memory?mb=100" target="_blank">Memory</a></p></div>
+:root{
+  --bg:#f4f6fb;--surface:#fff;--ink:#141a2a;--muted:#6b7693;--faint:#99a2b8;
+  --line:#e7eaf2;--accent:#5b6cff;--accent2:#8b5cff;--good:#16a34a;--bad:#dc2626;
+  --warn:#d97706;--chip:#eef1fb;--radius:16px;--shadow:0 10px 30px rgba(20,26,42,.08);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 'Segoe UI',system-ui,-apple-system,sans-serif}
+a{color:inherit}
+.container{max-width:1160px;margin:0 auto;padding:0 20px}
+
+/* header */
+header{position:sticky;top:0;z-index:30;background:rgba(255,255,255,.85);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.nav{display:flex;align-items:center;justify-content:space-between;gap:16px;height:64px}
+.brand{display:flex;align-items:center;gap:11px;font-weight:800;font-size:18px;letter-spacing:.2px}
+.logo{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,var(--accent),var(--accent2));
+  display:grid;place-items:center;color:#fff;box-shadow:0 6px 16px rgba(91,108,255,.4)}
+.brand small{display:block;font-weight:500;font-size:10px;letter-spacing:2px;color:var(--faint)}
+.nav-right{display:flex;align-items:center;gap:12px}
+.status{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;font-weight:600;color:var(--muted);
+  background:var(--chip);padding:6px 12px;border-radius:999px}
+.status .dot{width:8px;height:8px;border-radius:50%;background:var(--good)}
+.status.down .dot{background:var(--bad)}.status.down{color:var(--bad)}
+.cart-btn{position:relative;cursor:pointer;border:1px solid var(--line);background:var(--surface);
+  padding:8px 14px;border-radius:11px;font-weight:600;display:flex;align-items:center;gap:8px}
+.cart-btn:hover{border-color:var(--accent)}
+.badge{position:absolute;top:-7px;right:-7px;min-width:19px;height:19px;border-radius:999px;background:var(--accent);
+  color:#fff;font-size:11px;font-weight:700;display:grid;place-items:center;padding:0 5px}
+
+/* hero */
+.hero{background:linear-gradient(120deg,#1a2140,#2a2b63 60%,#3b2d6b);color:#fff;border-radius:0 0 28px 28px}
+.hero .container{padding:38px 20px 30px}
+.hero h1{margin:0 0 6px;font-size:30px;letter-spacing:-.3px}
+.hero p{margin:0;color:#c7cbe8;max-width:560px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:26px}
+@media(max-width:720px){.stats{grid-template-columns:repeat(2,1fr)}}
+.stat{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:14px 16px}
+.stat .k{font-size:11px;letter-spacing:1.3px;text-transform:uppercase;color:#aab0d8}
+.stat .v{font-size:25px;font-weight:800;margin-top:3px}
+.stat .v.ok{color:#8affc0}.stat .v.bad{color:#ff9aa6}
+
+/* sections */
+main{padding:30px 0 70px}
+.sec-head{display:flex;align-items:baseline;justify-content:space-between;margin:28px 0 14px}
+.sec-head h2{margin:0;font-size:20px}
+.sec-head span{color:var(--muted);font-size:13px}
+
+/* products */
+.products{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:16px}
+.product{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:16px;
+  display:flex;flex-direction:column;gap:12px;transition:.18s}
+.product:hover{box-shadow:var(--shadow);transform:translateY(-3px)}
+.thumb{height:120px;border-radius:12px;display:grid;place-items:center;font-size:48px;
+  background:radial-gradient(120px 90px at 50% 20%,#eef1ff,#e5e9fb)}
+.product .cat{font-size:11px;letter-spacing:.6px;text-transform:uppercase;color:var(--faint)}
+.product h3{margin:0;font-size:16px}
+.price{font-size:20px;font-weight:800}
+.price small{font-size:12px;color:var(--faint);font-weight:500}
+.stepper{display:flex;align-items:center;gap:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;width:fit-content}
+.stepper button{width:34px;height:34px;border:0;background:var(--chip);font-size:17px;cursor:pointer;color:var(--ink)}
+.stepper button:hover{background:#e3e7f7}
+.stepper input{width:40px;height:34px;border:0;text-align:center;font-weight:700;font-size:14px;-moz-appearance:textfield}
+.stepper input::-webkit-outer-spin-button,.stepper input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.add{border:0;background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;border-radius:11px;
+  padding:11px;font-weight:700;cursor:pointer;transition:.15s}
+.add:hover{filter:brightness(1.06)}.add:active{transform:scale(.98)}
+.prod-foot{display:flex;align-items:center;justify-content:space-between;gap:10px}
+
+/* orders table */
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+table{width:100%;border-collapse:collapse}
+th{text-align:left;font-size:11px;letter-spacing:.8px;text-transform:uppercase;color:var(--faint);padding:13px 18px;background:#fafbff}
+td{padding:13px 18px;border-top:1px solid var(--line);font-size:14px}
+tbody tr:hover{background:#fafbff}
+.oid{font-variant-numeric:tabular-nums;color:var(--muted)}
+.empty{padding:28px 18px;color:var(--faint);text-align:center}
+
+/* cart drawer */
+.scrim{position:fixed;inset:0;background:rgba(20,26,42,.42);opacity:0;pointer-events:none;transition:.25s;z-index:40}
+.scrim.open{opacity:1;pointer-events:auto}
+.drawer{position:fixed;top:0;right:0;height:100%;width:380px;max-width:90vw;background:var(--surface);
+  box-shadow:-20px 0 50px rgba(20,26,42,.2);transform:translateX(100%);transition:.28s cubic-bezier(.4,0,.1,1);
+  z-index:41;display:flex;flex-direction:column}
+.drawer.open{transform:translateX(0)}
+.drawer .dh{display:flex;align-items:center;justify-content:space-between;padding:18px 20px;border-bottom:1px solid var(--line)}
+.drawer .dh h3{margin:0;font-size:17px}
+.x{cursor:pointer;border:0;background:var(--chip);width:32px;height:32px;border-radius:9px;font-size:16px}
+.cart-items{flex:1;overflow:auto;padding:12px 20px}
+.citem{display:flex;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+.citem .ic{width:44px;height:44px;border-radius:10px;background:#eef1ff;display:grid;place-items:center;font-size:22px;flex:none}
+.citem .info{flex:1;min-width:0}
+.citem .info b{font-size:14px}
+.citem .info small{color:var(--muted)}
+.citem .rm{cursor:pointer;border:0;background:none;color:var(--faint);font-size:13px}
+.citem .rm:hover{color:var(--bad)}
+.cart-empty{text-align:center;color:var(--faint);padding:50px 20px}
+.dfoot{padding:18px 20px;border-top:1px solid var(--line)}
+.total-row{display:flex;justify-content:space-between;font-size:18px;font-weight:800;margin-bottom:14px}
+.checkout{width:100%;border:0;background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;
+  padding:14px;border-radius:12px;font-weight:700;font-size:15px;cursor:pointer}
+.checkout:disabled{opacity:.5;cursor:not-allowed}
+
+/* dev footer */
+.dev{margin-top:40px;border:1px dashed var(--line);border-radius:14px;padding:14px 18px;background:#fbfcff}
+.dev summary{cursor:pointer;font-weight:600;color:var(--muted)}
+.dev .links{display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:13px}
+.dev a{color:var(--accent);text-decoration:none}
+footer{color:var(--faint);font-size:12.5px;text-align:center;padding:26px 0 10px}
+
+/* toast */
+.toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(20px);background:var(--ink);color:#fff;
+  padding:12px 18px;border-radius:12px;opacity:0;pointer-events:none;transition:.25s;z-index:60;font-size:14px;box-shadow:var(--shadow)}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.toast.bad{background:var(--bad)}.toast.good{background:var(--good)}
+</style>
+</head>
+<body>
+<header>
+  <div class="container nav">
+    <div class="brand"><span class="logo">◆</span><div>Nimbus<small>DEVOPS DEMO SHOP</small></div></div>
+    <div class="nav-right">
+      <span class="status" id="status"><span class="dot"></span><span id="statusText">Checking…</span></span>
+      <button class="cart-btn" id="cartBtn">🛒 Cart<span class="badge" id="cartCount" hidden>0</span></button>
+    </div>
+  </div>
+</header>
+
+<section class="hero">
+  <div class="container">
+    <h1>Gear for people who ship.</h1>
+    <p>A tiny storefront that generates the real traffic, orders and incidents our AIOps agent watches over.</p>
+    <div class="stats">
+      <div class="stat"><div class="k">Products</div><div class="v" id="s_products">—</div></div>
+      <div class="stat"><div class="k">Orders placed</div><div class="v" id="s_orders">—</div></div>
+      <div class="stat"><div class="k">Revenue</div><div class="v" id="s_revenue">—</div></div>
+      <div class="stat"><div class="k">Service</div><div class="v" id="s_health">…</div></div>
+    </div>
+  </div>
+</section>
+
+<main class="container">
+  <div class="sec-head"><h2>Shop the catalog</h2><span id="catNote">loading…</span></div>
+  <div class="products" id="products"><div class="empty">Loading products…</div></div>
+
+  <div class="sec-head"><h2>Recent orders</h2><span>Live · refreshes every 5s</span></div>
+  <div class="panel">
+    <table><thead><tr><th>Order</th><th>Product</th><th>Qty</th><th>Total</th><th>Placed</th></tr></thead>
+    <tbody id="orders"><tr><td colspan="5" class="empty">No orders yet.</td></tr></tbody></table>
+  </div>
+
+  <details class="dev">
+    <summary>Developer · fault injection endpoints</summary>
+    <div class="links">
+      <a href="/api/fault/slow?seconds=5" target="_blank">Slow response</a>
+      <a href="/api/fault/error" target="_blank">500 error</a>
+      <a href="/api/fault/cpu?seconds=10" target="_blank">CPU stress</a>
+      <a href="/api/fault/memory?mb=100" target="_blank">Memory stress</a>
+      <a href="/api/health" target="_blank">Health</a>
+      <a href="/metrics" target="_blank">Metrics</a>
+    </div>
+  </details>
+  <footer>Nimbus Demo Shop · FastAPI + PostgreSQL · instrumented for Prometheus, Loki &amp; the self-healing agent</footer>
 </main>
+
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" aria-label="Shopping cart">
+  <div class="dh"><h3>Your cart</h3><button class="x" id="closeCart">✕</button></div>
+  <div class="cart-items" id="cartItems"><div class="cart-empty">Your cart is empty.<br>Add something from the catalog.</div></div>
+  <div class="dfoot">
+    <div class="total-row"><span>Total</span><span id="cartTotal">₹0.00</span></div>
+    <button class="checkout" id="checkout" disabled>Place order</button>
+  </div>
+</aside>
+
+<div class="toast" id="toast"></div>
+
 <script>
-async function j(u,o){let r=await fetch(u,o),d=await r.json();if(!r.ok)throw Error(d.detail||"request failed");return d}
-async function refresh(){try{let [s,p,o,h]=await Promise.all([j("/api/stats"),j("/api/products"),j("/api/orders"),j("/api/health")]);
-products.textContent=s.products;orders.textContent=s.orders;revenue.textContent="₹"+s.revenue.toFixed(2);health.textContent=h.status.toUpperCase();health.className="stat ok";
-if(!product.options.length)product.innerHTML=p.map(x=>`<option value="${x.id}">${x.name} — ₹${x.price.toFixed(2)}</option>`).join("");
-table.innerHTML=o.map(x=>`<tr><td>${x.id}</td><td>${x.product}</td><td>${x.quantity}</td><td>₹${x.total.toFixed(2)}</td><td>${new Date(x.created_at).toLocaleString()}</td></tr>`).join("");
-}catch(e){health.textContent="DOWN";health.className="stat bad";msg.textContent=e.message}}
-async function order(){try{let d=await j("/api/orders",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({product_id:+product.value,quantity:+qty.value})});msg.textContent="Order #"+d.id+" created";refresh()}catch(e){msg.textContent=e.message}}
-refresh();setInterval(refresh,5000)
-</script></body></html>
+const $=id=>document.getElementById(id);
+const money=n=>'₹'+Number(n).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+const ICONS={'laptop stand':'🖥️','mechanical keyboard':'⌨️','wireless mouse':'🖱️','usb-c hub':'🔌','monitor':'🖥️','headphone':'🎧','webcam':'📷'};
+const CATS={'laptop stand':'Workspace','mechanical keyboard':'Peripherals','wireless mouse':'Peripherals','usb-c hub':'Connectivity'};
+function iconFor(n){n=n.toLowerCase();for(const k in ICONS)if(n.includes(k))return ICONS[k];return '📦';}
+function catFor(n){n=n.toLowerCase();for(const k in CATS)if(n.includes(k))return CATS[k];return 'Accessories';}
+
+let PRODUCTS=[], cart={}; // cart: id -> {product, qty}
+
+function toast(msg,type=''){const t=$('toast');t.textContent=msg;t.className='toast show '+type;clearTimeout(toast.t);toast.t=setTimeout(()=>t.className='toast',2600);}
+async function j(u,o){const r=await fetch(u,o);const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.detail||'request failed');return d;}
+
+function renderProducts(){
+  $('products').innerHTML=PRODUCTS.map(p=>`
+    <div class="product">
+      <div class="thumb">${iconFor(p.name)}</div>
+      <div><div class="cat">${catFor(p.name)}</div><h3>${p.name}</h3></div>
+      <div class="price">${money(p.price)}<small> incl. tax</small></div>
+      <div class="prod-foot">
+        <div class="stepper">
+          <button data-step="-1" data-id="${p.id}">−</button>
+          <input id="q_${p.id}" type="number" min="1" max="20" value="1">
+          <button data-step="1" data-id="${p.id}">+</button>
+        </div>
+      </div>
+      <button class="add" data-add="${p.id}">Add to cart</button>
+    </div>`).join('');
+  document.querySelectorAll('[data-step]').forEach(b=>b.onclick=()=>{
+    const i=$('q_'+b.dataset.id);let v=(+i.value||1)+(+b.dataset.step);i.value=Math.max(1,Math.min(20,v));});
+  document.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>addToCart(+b.dataset.add));
+}
+
+function addToCart(id){
+  const p=PRODUCTS.find(x=>x.id===id);if(!p)return;
+  const qty=Math.max(1,Math.min(20,+$('q_'+id).value||1));
+  cart[id]=cart[id]||{product:p,qty:0};
+  cart[id].qty=Math.min(20,cart[id].qty+qty);
+  renderCart();toast(`${p.name} added to cart`,'good');
+}
+function removeFromCart(id){delete cart[id];renderCart();}
+
+function renderCart(){
+  const items=Object.values(cart);
+  const count=items.reduce((a,c)=>a+c.qty,0);
+  $('cartCount').textContent=count;$('cartCount').hidden=count===0;
+  if(!items.length){
+    $('cartItems').innerHTML='<div class="cart-empty">Your cart is empty.<br>Add something from the catalog.</div>';
+    $('checkout').disabled=true;$('cartTotal').textContent=money(0);return;
+  }
+  $('cartItems').innerHTML=items.map(c=>`
+    <div class="citem">
+      <div class="ic">${iconFor(c.product.name)}</div>
+      <div class="info"><b>${c.product.name}</b><br><small>${c.qty} × ${money(c.product.price)}</small></div>
+      <div style="text-align:right"><b>${money(c.qty*c.product.price)}</b><br>
+        <button class="rm" data-rm="${c.product.id}">remove</button></div>
+    </div>`).join('');
+  document.querySelectorAll('[data-rm]').forEach(b=>b.onclick=()=>removeFromCart(+b.dataset.rm));
+  const total=items.reduce((a,c)=>a+c.qty*c.product.price,0);
+  $('cartTotal').textContent=money(total);$('checkout').disabled=false;
+}
+
+function openCart(o){$('drawer').classList.toggle('open',o);$('scrim').classList.toggle('open',o);}
+
+async function checkout(){
+  const items=Object.values(cart);if(!items.length)return;
+  $('checkout').disabled=true;$('checkout').textContent='Placing…';
+  let ok=0,fail=0;
+  for(const c of items){
+    try{await j('/api/orders',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({product_id:c.product.id,quantity:c.qty})});ok++;}
+    catch(e){fail++;}
+  }
+  $('checkout').textContent='Place order';
+  if(ok){cart={};renderCart();openCart(false);toast(`${ok} order${ok>1?'s':''} placed`+(fail?`, ${fail} failed`:''),fail?'bad':'good');}
+  else{toast('Checkout failed — is the shop healthy?','bad');$('checkout').disabled=false;}
+  refresh();
+}
+
+async function refresh(){
+  try{
+    const [s,o,h]=await Promise.all([j('/api/stats'),j('/api/orders'),j('/api/health')]);
+    $('s_products').textContent=s.products;
+    $('s_orders').textContent=Number(s.orders).toLocaleString('en-IN');
+    $('s_revenue').textContent=money(s.revenue);
+    const up=h.status==='healthy';
+    $('s_health').textContent=up?'HEALTHY':'DOWN';$('s_health').className='v '+(up?'ok':'bad');
+    $('status').className='status'+(up?'':' down');$('statusText').textContent=up?'All systems operational':'Service degraded';
+    $('orders').innerHTML=o.length?o.map(x=>`
+      <tr><td class="oid">#${x.id}</td><td>${x.product}</td><td>${x.quantity}</td>
+      <td>${money(x.total)}</td><td>${new Date(x.created_at).toLocaleString('en-IN')}</td></tr>`).join('')
+      :'<tr><td colspan="5" class="empty">No orders yet.</td></tr>';
+  }catch(e){
+    $('s_health').textContent='DOWN';$('s_health').className='v bad';
+    $('status').className='status down';$('statusText').textContent='Service unreachable';
+  }
+}
+
+async function loadProducts(){
+  try{
+    PRODUCTS=await j('/api/products');
+    $('catNote').textContent=`${PRODUCTS.length} items in stock`;
+    renderProducts();
+  }catch(e){$('products').innerHTML=`<div class="empty">Could not load products: ${e.message}</div>`;}
+}
+
+$('cartBtn').onclick=()=>openCart(true);
+$('closeCart').onclick=()=>openCart(false);
+$('scrim').onclick=()=>openCart(false);
+$('checkout').onclick=checkout;
+document.addEventListener('keydown',e=>{if(e.key==='Escape')openCart(false);});
+
+loadProducts();refresh();setInterval(refresh,5000);
+</script>
+</body>
+</html>

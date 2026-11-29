@@ -13,17 +13,17 @@ class Executor:
     ACTIONS = {
         "restart_nginx": {
             "server_key": "frontend",
-            "command": "sudo -n systemctl restart nginx",
+            "command": f"sudo -n systemctl restart {settings.nginx_service}",
             "description": "Restart Nginx service on Frontend",
         },
         "restart_backend": {
             "server_key": "backend",
-            "command": "docker restart devops-demo-app",
+            "command": f"docker restart {settings.app_container}",
             "description": "Restart demo application container on Backend",
         },
         "restart_database": {
             "server_key": "database",
-            "command": "docker restart postgres",
+            "command": f"docker restart {settings.db_container}",
             "description": "Restart PostgreSQL container on Database",
         },
     }
@@ -72,7 +72,7 @@ class Executor:
         if confirmed is not True:
             raise ExecutionRejected("Explicit confirmation is required for demo fault injection.")
         server = settings.servers["backend"]
-        command = "docker stop devops-demo-app"
+        command = f"docker stop {settings.app_container}"
         client = paramiko.SSHClient()
         client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
         try:

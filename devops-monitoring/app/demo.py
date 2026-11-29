@@ -1,0 +1,209 @@
+"""Demo / Chaos Control Center backend.
+
+Catalogue of fault and traffic scenarios that can be launched from the demo page,
+each with an inject command, a restore command and UI metadata. The inject/restore
+commands mirror the ones used by tests/run_faults.py (the proven set) but are built
+from app.config.settings so nothing is hardcoded.
+
+Traffic scenarios ("resilience") run bounded, self-clearing load against the shop's
+OWN endpoints from the backend host; they never target anything outside this project.
+
+All commands run over the agent's existing SSH settings. Only the fixed commands in
+this file are ever executed; nothing here takes free-form input from the client.
+"""
+from __future__ import annotations
+
+import requests
+
+from app.config import settings
+from app.agent.observer import PROM_QUERIES, PROMETHEUS_URL
+from app.agent.verifier import Verifier
+
+APP = settings.app_container
+DB = settings.db_container
+NGINX = settings.nginx_service
+MON = settings.monitoring_services
+DB_IP = settings.servers["database"]["ssh_host"]
+APP_URL = settings.app_base_url  # http://127.0.0.1:8000
+
+# ---- shared fragments (identical in spirit to tests/run_faults.py) ----
+HOG = "while :; do :; done"
+FILL = "/var/tmp/aiops-fill"
+NGX = "/etc/nginx/sites-available/default"
+MEMHOG = ('nohup timeout 900 python3 -c "import time; a = bytearray(550 * 1024 * 1024); '
+          'time.sleep(900)  # aiops_memhog" >/dev/null 2>&1 &')
+LOCK = (f'docker exec -d {DB} psql -U {settings.db_user} -d {settings.db_name} -c '
+        '"BEGIN; LOCK TABLE products IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep(900);"')
+KILL_LONG = (f'docker exec {DB} psql -U {settings.db_user} -d {settings.db_name} -tAc '
+             '"select count(pg_terminate_backend(pid)) from pg_stat_activity where '
+             f"datname='{settings.db_name}' and pid<>pg_backend_pid() and state<>'idle' "
+             "and now()-query_start > interval '5 seconds'\"")
+PART = f"sudo -n iptables -{{op}} OUTPUT -d {DB_IP} -p tcp --dport {settings.db_port} -j REJECT"
+
+# ---- bounded traffic generators against the shop's own endpoints ----
+FLOOD = ("nohup timeout 45 bash -c 'while :; do "
+         f'curl -s -o /dev/null \"{APP_URL}/api/products?x=aiops_flood\" & '
+         f'curl -s -o /dev/null \"{APP_URL}/api/orders?x=aiops_flood\" & '
+         "sleep 0.03; done' >/dev/null 2>&1 &")
+SCAN = ("nohup timeout 30 bash -c 'for p in /admin /.env /wp-login.php /api/secret "
+        "/phpmyadmin /api/users /backup.zip; do for i in $(seq 1 12); do "
+        f'curl -s -o /dev/null \"{APP_URL}$p?scan=aiops_scan\"; done; done\' >/dev/null 2>&1 &')
+
+
+def _s(server, title, category, severity, desc, inject, restore, expect, icon, settle=5):
+    return dict(id=None, server=server, title=title, category=category, severity=severity,
+                description=desc, inject=inject, restore=restore, expect=expect, icon=icon,
+                settle=settle)
+
+
+# id -> scenario. Order defines display order.
+SCENARIOS: dict[str, dict] = {
+    "backend_stopped": _s(
+        "backend", "Backend container stopped", "Availability", "HIGH",
+        "The demo application container is stopped, taking the shop API offline.",
+        f"docker stop -t 2 {APP}", f"docker start {APP}", "restart_backend", "▣"),
+    "backend_killed": _s(
+        "backend", "Backend container killed", "Availability", "HIGH",
+        "The application container is killed abruptly (SIGKILL), as in a crash.",
+        f"docker kill {APP}", f"docker start {APP}", "restart_backend", "✖"),
+    "database_stopped": _s(
+        "database", "Database container stopped", "Availability", "CRITICAL",
+        "PostgreSQL is stopped; the backend can no longer serve data.",
+        f"docker stop -t 2 {DB}", f"docker start {DB}", "restart_database", "▤"),
+    "nginx_stopped": _s(
+        "frontend", "Nginx stopped", "Availability", "HIGH",
+        "The web server is stopped, so the storefront stops responding.",
+        f"sudo -n systemctl stop {NGINX}", f"sudo -n systemctl start {NGINX}",
+        "restart_nginx", "◧"),
+    "nginx_broken_config": _s(
+        "frontend", "Nginx broken config", "Configuration", "HIGH",
+        "The nginx config is corrupted and the service is stopped. A plain restart "
+        "cannot fix it, so the agent must try and then honestly escalate.",
+        f"sudo -n cp {NGX} /tmp/ngx.bak && echo 'broken;;' | sudo -n tee -a {NGX} >/dev/null "
+        f"&& sudo -n systemctl stop {NGINX}",
+        f"[ -f /tmp/ngx.bak ] && sudo -n cp /tmp/ngx.bak {NGX} && rm -f /tmp/ngx.bak; "
+        f"sudo -n systemctl start {NGINX}",
+        "escalate:restart_nginx", "⚠"),
+    "backend_cpu_hog": _s(
+        "backend", "Runaway CPU processes", "Resource", "HIGH",
+        "Two busy-loop processes peg the backend CPU.",
+        f"for i in 1 2; do nohup timeout 900 sh -c '{HOG}' >/dev/null 2>&1 & done",
+        "pkill -f 'do :; don[e]' || true", "kill_runaway_backend", "▲", settle=60),
+    "backend_memory_hog": _s(
+        "backend", "Runaway memory process", "Resource", "HIGH",
+        "A process allocates ~550 MB, pressuring memory on the small instance.",
+        MEMHOG, "pkill -f 'aiops_memho[g]' || true", "kill_runaway_backend", "▣", settle=20),
+    "backend_disk_full": _s(
+        "backend", "Disk filled", "Resource", "HIGH",
+        "A large temp file fills ~95% of the backend root disk.",
+        f"fallocate -l $(df --output=avail -B1 / | tail -1 | awk '{{print int($1*0.95)}}') {FILL}",
+        f"rm -f {FILL}", "clean_tmp_backend", "◳"),
+    "db_lock_contention": _s(
+        "database", "Database lock contention", "Database", "HIGH",
+        "An exclusive lock on the products table blocks shop queries.",
+        LOCK, KILL_LONG, "kill_long_db_queries", "⬢", settle=35),
+    "backend_db_partition": _s(
+        "backend", "Backend↔Database partition", "Network", "CRITICAL",
+        "A firewall rule blocks TCP 5432 from backend to database. No restart can fix "
+        "a network partition, so the agent must flag it and take no action.",
+        PART.format(op="I"), PART.format(op="D") + " 2>/dev/null || true",
+        "flag:Backend:network", "⇥", settle=20),
+    "backend_monitoring_down": _s(
+        "backend", "Monitoring agents down", "Monitoring", "MEDIUM",
+        "Zabbix agent and Alloy are stopped on the backend, so its telemetry goes stale.",
+        f"sudo -n systemctl stop {MON}", f"sudo -n systemctl start {MON}",
+        "restart_monitoring_backend", "◎"),
+    "database_slow_network": _s(
+        "database", "Slow database network", "Network", "HIGH",
+        "A 400 ms network delay is added on the database link, raising request latency.",
+        "sudo -n tc qdisc replace dev tailscale0 root netem delay 400ms",
+        "sudo -n tc qdisc del dev tailscale0 root 2>/dev/null || true",
+        "flag:Backend:latency", "◴", settle=60),
+    # ---- resilience / traffic (self-shop, bounded, auto-clearing; detection only) ----
+    "traffic_spike": _s(
+        "backend", "Traffic spike (own shop)", "Traffic", "MEDIUM",
+        "A bounded burst of requests is sent to the shop's own product/order endpoints "
+        "for 45 s to raise throughput and latency. It stops on its own; no auto-fix.",
+        FLOOD, "pkill -f aiops_flood || true", "flag:Backend:latency", "⇡", settle=20),
+    "bad_path_scan": _s(
+        "backend", "Suspicious path scan (own shop)", "Traffic", "LOW",
+        "A bounded scan requests common probe paths (/admin, /.env, …) on the shop for "
+        "30 s, generating 404s visible in the logs. Detection only; it clears itself.",
+        SCAN, "pkill -f aiops_scan || true", None, "⌕", settle=10),
+}
+for _id, _sc in SCENARIOS.items():
+    _sc["id"] = _id
+
+_verifier = Verifier(None, None)  # reused only for its SSH helper (agent SSH settings)
+
+
+def list_scenarios() -> list[dict]:
+    return [{k: v for k, v in s.items() if k not in ("inject", "restore")}
+            for s in SCENARIOS.values()]
+
+
+def _run(server_key: str, command: str) -> dict:
+    res = _verifier._ssh(server_key, command)
+    return {"connected": bool(res.get("connected")), "exit_code": res.get("exit_code"),
+            "output": str(res.get("output", ""))[:600], "error": str(res.get("error", ""))[:600]}
+
+
+def inject(scenario_id: str) -> dict:
+    s = SCENARIOS[scenario_id]
+    res = _run(s["server"], s["inject"])
+    ok = res["connected"] and res.get("exit_code") == 0
+    return {"scenario": scenario_id, "server": s["server"], "ok": ok,
+            "settle_seconds": s["settle"], "expect": s["expect"], "result": res}
+
+
+def restore(scenario_id: str) -> dict:
+    s = SCENARIOS[scenario_id]
+    res = _run(s["server"], s["restore"])
+    return {"scenario": scenario_id, "server": s["server"],
+            "ok": res["connected"], "result": res}
+
+
+def restore_all() -> dict:
+    """Undo every scenario and bring the three tiers back in dependency order."""
+    steps = [
+        ("backend", "pkill -f 'do :; don[e]' || true"),
+        ("backend", f"rm -f {FILL}"),
+        ("backend", "pkill -f 'aiops_memho[g]' || true"),
+        ("backend", "pkill -f aiops_flood || true"),
+        ("backend", "pkill -f aiops_scan || true"),
+        ("database", "sudo -n tc qdisc del dev tailscale0 root 2>/dev/null || true"),
+        ("backend", PART.format(op="D") + " 2>/dev/null || true"),
+        ("backend", f"sudo -n systemctl start {MON} || true"),
+        ("database", KILL_LONG),
+        ("frontend", f"[ -f /tmp/ngx.bak ] && sudo -n cp /tmp/ngx.bak {NGX} && rm -f /tmp/ngx.bak; "
+                     f"sudo -n systemctl start {NGINX} || true"),
+        ("database", f"docker start {DB}"),
+        ("backend", f"docker start {APP}"),
+        ("frontend", f"sudo -n systemctl start {NGINX} || true"),
+    ]
+    for key, cmd in steps:
+        _run(key, cmd)
+    return {"ok": True, "healthy": shop_healthy()}
+
+
+def shop_healthy() -> bool:
+    try:
+        r = requests.get(f"http://{settings.servers['frontend']['ssh_host']}/api/health", timeout=8)
+        return r.ok and r.json().get("database") == "healthy"
+    except Exception:
+        return False
+
+
+def live_metrics() -> dict:
+    """Current shop metrics from Prometheus for the live charts (no SSH)."""
+    out: dict = {}
+    try:
+        for name, query in PROM_QUERIES.items():
+            r = requests.get(f"{PROMETHEUS_URL}/api/v1/query", params={"query": query}, timeout=4)
+            r.raise_for_status()
+            result = r.json()["data"]["result"]
+            v = float(result[0]["value"][1]) if result else None
+            out[name] = None if v is None or v != v else round(v, 4)
+    except Exception as exc:
+        return {"error": f"{type(exc).__name__}: {exc}"}
+    return out

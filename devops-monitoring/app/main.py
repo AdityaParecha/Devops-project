@@ -17,6 +17,7 @@ from app.clients.loki import LokiClient, LokiError
 from app.engine.incident_engine import IncidentEngine
 from app.agent import DevOpsAgent
 from app.agent.reasoner import ReasonerError
+from app import demo
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -611,3 +612,56 @@ def agent_demo_fault(request: DemoFaultRequest):
         raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Demo fault workflow failed: {exc}")
+
+
+# ----------------------------------------------------------------------------
+# Chaos Control Center (demo page): launch scenarios, watch the agent, restore.
+# ----------------------------------------------------------------------------
+class ScenarioRequest(BaseModel):
+    scenario: str
+
+
+@app.get("/demo")
+def demo_page():
+    page = FRONTEND_DIR / "demo.html"
+    if page.exists():
+        return FileResponse(str(page))
+    raise HTTPException(status_code=404, detail="Demo page not found.")
+
+
+@app.get("/api/demo/scenarios")
+def demo_scenarios():
+    return {"scenarios": demo.list_scenarios()}
+
+
+@app.get("/api/demo/metrics")
+def demo_metrics():
+    return {"metrics": demo.live_metrics(), "shop_healthy": demo.shop_healthy()}
+
+
+@app.post("/api/demo/inject", dependencies=[Depends(require_agent_token)])
+def demo_inject(request: ScenarioRequest):
+    if request.scenario not in demo.SCENARIOS:
+        raise HTTPException(status_code=404, detail="Unknown scenario.")
+    try:
+        return demo.inject(request.scenario)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Injection failed: {exc}")
+
+
+@app.post("/api/demo/restore", dependencies=[Depends(require_agent_token)])
+def demo_restore(request: ScenarioRequest):
+    if request.scenario not in demo.SCENARIOS:
+        raise HTTPException(status_code=404, detail="Unknown scenario.")
+    try:
+        return demo.restore(request.scenario)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Restore failed: {exc}")
+
+
+@app.post("/api/demo/restore-all", dependencies=[Depends(require_agent_token)])
+def demo_restore_all():
+    try:
+        return demo.restore_all()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Restore-all failed: {exc}")

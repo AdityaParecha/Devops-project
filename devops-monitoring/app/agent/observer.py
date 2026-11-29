@@ -2,17 +2,16 @@
 from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Callable
-import os
 import paramiko
 import requests
 from app.config import settings
 from .catalog import EXTRA_DIAGNOSTICS
 
-PROMETHEUS_URL = os.getenv("PROMETHEUS_URL", "http://localhost:9090").rstrip("/")
+PROMETHEUS_URL = settings.prometheus_url
 # Shop request metrics over the last 2 minutes (fault endpoints and /metrics excluded).
 _SEL = 'path!~"/metrics|/api/fault.*"'
 PROM_QUERIES = {
-    "scrape_up": 'max(up{job="shop"})',
+    "scrape_up": f'max(up{{job="{settings.prometheus_job}"}})',
     "requests_per_second": f'sum(rate(app_http_requests_total{{{_SEL}}}[2m]))',
     "error_ratio_5xx": f'(sum(rate(app_http_requests_total{{{_SEL},status=~"5.."}}[2m])) or vector(0)) / sum(rate(app_http_requests_total{{{_SEL}}}[2m]))',
     "latency_p95_seconds": f'histogram_quantile(0.95, sum by (le) (rate(app_http_request_duration_seconds_bucket{{{_SEL}}}[2m])))',
@@ -29,20 +28,21 @@ class Observer:
         "cpu_processes": "ps -eo pid,comm,%cpu,%mem --sort=-%cpu | head -10",
         "memory_processes": "ps -eo pid,comm,%cpu,%mem --sort=-%mem | head -10",
     }
+    _APP, _DB, _NGINX = settings.app_container, settings.db_container, settings.nginx_service
     HOST_COMMANDS = {
         "frontend": {
-            "nginx_status": "systemctl is-active nginx",
-            "nginx_config_test": "nginx -t",
-            "nginx_recent_logs": "journalctl -u nginx -n 60 --no-pager",
+            "nginx_status": f"systemctl is-active {_NGINX}",
+            "nginx_config_test": f"{_NGINX} -t",
+            "nginx_recent_logs": f"journalctl -u {_NGINX} -n 60 --no-pager",
         },
         "backend": {
-            "app_container_state": "docker inspect -f '{{.State.Status}}' devops-demo-app",
-            "app_container_health": "docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}no-healthcheck{{end}}' devops-demo-app",
-            "app_recent_logs": "docker logs --tail 60 devops-demo-app",
+            "app_container_state": "docker inspect -f '{{.State.Status}}' " + _APP,
+            "app_container_health": "docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}no-healthcheck{{end}}' " + _APP,
+            "app_recent_logs": f"docker logs --tail 60 {_APP}",
         },
         "database": {
-            "postgres_container_state": "docker inspect -f '{{.State.Status}}' postgres",
-            "postgres_recent_logs": "docker logs --tail 60 postgres",
+            "postgres_container_state": "docker inspect -f '{{.State.Status}}' " + _DB,
+            "postgres_recent_logs": f"docker logs --tail 60 {_DB}",
         },
     }
 

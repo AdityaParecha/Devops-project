@@ -16,25 +16,26 @@ class ReasonerError(RuntimeError):
 
 
 class OllamaReasoner:
+    _APP, _DB, _NGINX = settings.app_container, settings.db_container, settings.nginx_service
     ALLOWED_COMMANDS = {
         "Frontend": [
             "hostname && uptime", "free -m", "df -h",
             "ps -eo pid,comm,%cpu,%mem --sort=-%cpu | head -10",
             "ps -eo pid,comm,%cpu,%mem --sort=-%mem | head -10",
-            "systemctl is-active nginx", "nginx -t",
-            "journalctl -u nginx -n 60 --no-pager",
-            "sudo -n systemctl restart nginx",
+            f"systemctl is-active {_NGINX}", f"{_NGINX} -t",
+            f"journalctl -u {_NGINX} -n 60 --no-pager",
+            f"sudo -n systemctl restart {_NGINX}",
         ],
         "Backend": [
             "hostname && uptime", "free -m", "df -h",
-            "docker inspect -f '{{.State.Status}}' devops-demo-app",
-            "docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}no-healthcheck{{end}}' devops-demo-app",
-            "docker logs --tail 60 devops-demo-app", "docker restart devops-demo-app",
+            "docker inspect -f '{{.State.Status}}' " + _APP,
+            "docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}no-healthcheck{{end}}' " + _APP,
+            f"docker logs --tail 60 {_APP}", f"docker restart {_APP}",
         ],
         "Database": [
             "hostname && uptime", "free -m", "df -h",
-            "docker inspect -f '{{.State.Status}}' postgres",
-            "docker logs --tail 60 postgres", "docker restart postgres",
+            "docker inspect -f '{{.State.Status}}' " + _DB,
+            f"docker logs --tail 60 {_DB}", f"docker restart {_DB}",
         ],
     }
 

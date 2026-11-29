@@ -8,9 +8,9 @@ from .catalog import CHECKS as CATALOG_CHECKS, SHOP_CHECK
 
 class Verifier:
     CHECKS = {
-        "restart_nginx": ("frontend", "systemctl is-active nginx"),
-        "restart_backend": ("backend", "docker inspect -f '{{.State.Status}}' devops-demo-app"),
-        "restart_database": ("database", "docker inspect -f '{{.State.Status}}' postgres"),
+        "restart_nginx": ("frontend", f"systemctl is-active {settings.nginx_service}"),
+        "restart_backend": ("backend", "docker inspect -f '{{.State.Status}}' " + settings.app_container),
+        "restart_database": ("database", "docker inspect -f '{{.State.Status}}' " + settings.db_container),
     }
 
     def __init__(self, overview_collector: Callable[[], dict], loki_client: Any, timeout: int = 12):
@@ -80,7 +80,7 @@ class Verifier:
             checks["frontend_http_healthy"] = http_ok
             service_ok = service_ok and http_ok
         elif action_id == "restart_backend":
-            http = self._ssh("backend", "curl -sS -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8000/api/health")
+            http = self._ssh("backend", "curl -sS -o /dev/null -w '%{http_code}' --max-time 5 " + settings.app_health_url)
             code = http.get("output", "").strip()
             http_ok = http.get("connected") is True and http.get("exit_code") == 0 and len(code) == 3 and code.startswith("2")
             checks["backend_http"] = http

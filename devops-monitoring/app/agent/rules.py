@@ -8,33 +8,35 @@ from __future__ import annotations
 
 import re
 from typing import Any
+from app.config import settings
 from .models import AgentFinding
 from . import catalog
 
+# Threshold values come from config (overridable in .env); text is kept human-readable.
 RULE_THRESHOLDS = {
     "cpu_util_percent": {
-        "value": 85.0,
+        "value": settings.cpu_threshold,
         "unit": "%",
         "description": "Host CPU utilization threshold",
-        "reason": "Host CPU utilization above 85% indicates severe resource contention or runaway processes.",
+        "reason": f"Host CPU utilization above {settings.cpu_threshold:g}% indicates severe resource contention or runaway processes.",
     },
     "disk_used_percent": {
-        "value": 90.0,
+        "value": settings.disk_threshold,
         "unit": "%",
         "description": "Root partition disk space utilization threshold",
-        "reason": "Root partition capacity above 90% risks write failures, log truncation, and container crashes.",
+        "reason": f"Root partition capacity above {settings.disk_threshold:g}% risks write failures, log truncation, and container crashes.",
     },
     "latency_p95_seconds": {
-        "value": 1.0,
+        "value": settings.latency_p95_threshold,
         "unit": "s",
         "description": "Prometheus p95 HTTP request latency threshold",
-        "reason": "95th percentile request latency exceeding 1.0s severely degrades user experience and indicates bottlenecks.",
+        "reason": f"95th percentile request latency exceeding {settings.latency_p95_threshold:g}s severely degrades user experience and indicates bottlenecks.",
     },
     "error_ratio_5xx": {
-        "value": 0.05,
+        "value": settings.error_5xx_threshold,
         "unit": "ratio",
         "description": "HTTP 5xx server error ratio threshold",
-        "reason": "5xx error ratio exceeding 5% indicates active service degradation or backend connection failures.",
+        "reason": f"5xx error ratio exceeding {settings.error_5xx_threshold * 100:g}% indicates active service degradation or backend connection failures.",
     },
 }
 
