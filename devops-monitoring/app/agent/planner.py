@@ -2,6 +2,7 @@
 import uuid
 from typing import Any
 from .models import AgentDiagnosis, RemediationPlan
+from . import catalog
 
 
 class Planner:
@@ -14,6 +15,10 @@ class Planner:
     def create_plans(self, diagnosis: AgentDiagnosis, evidence: dict[str, Any]) -> list[RemediationPlan]:
         plans = []
         ssh = evidence.get("ssh", {})
+        # Cascade rule: check if database is down
+        db_state = str(ssh.get("database", {}).get("diagnostics", {}).get("postgres_container_state", {}).get("output", "")).strip().lower()
+        db_is_down = bool(ssh.get("database", {}).get("connected")) and db_state in {"exited", "dead"}
+
         # One plan per positively observed failed service. A model finding alone is not enough.
         observations = [
             ("frontend", "Frontend", "nginx_status", {"inactive", "failed"}),
@@ -21,6 +26,9 @@ class Planner:
             ("database", "Database", "postgres_container_state", {"exited", "dead"}),
         ]
         for key, host, diagnostic, failed_states in observations:
+            # Cascade rule: if database is down, propose ONLY restart_database, not restart_backend
+            if db_is_down and host == "Backend":
+                continue
             host_evidence = ssh.get(key, {})
             item = host_evidence.get("diagnostics", {}).get(diagnostic, {})
             state = str(item.get("output", "")).strip().lower()
@@ -39,9 +47,32 @@ class Planner:
                               "Confirm application/database health where applicable."],
             ))
 
-        # If no service failure is proven, return a non-executable manual-review plan for each finding.
+        # Extended catalogue faults with a proven, allowlisted fix (only when no service is down:
+        # a stopped service is the root cause to fix first).
+        covered_hosts = set()
         if not plans:
+            for cond in catalog.detect(evidence):
+                if not cond["action"]:
+                    continue
+                plans.append(RemediationPlan(
+                    plan_id=str(uuid.uuid4()), status="AWAITING_APPROVAL",
+                    title=f"{cond['title']}", explanation=cond["reason"] + " Requires explicit approval.",
+                    affected_host=cond["host"], action_id=cond["action"],
+                    action_label=catalog.ACTIONS[cond["action"]]["description"],
+                    approval_required=True, risk="MEDIUM",
+                    verification=["Re-run the detecting diagnostic; it must be clear.",
+                                  "Confirm the shop health endpoint reports a healthy database."],
+                ))
+                covered_hosts.add(cond["host"])
+            actionable = bool(plans)
+        else:
+            actionable = True
+
+        # Findings without a proven fix become non-executable manual-review plans (human tier).
+        if not actionable or covered_hosts:
             for finding in diagnosis.findings:
+                if (finding.affected_hosts or [None])[0] in covered_hosts:
+                    continue
                 host = finding.affected_hosts[0] if finding.affected_hosts else None
                 plans.append(RemediationPlan(
                     plan_id=str(uuid.uuid4()), status="MANUAL_REVIEW",

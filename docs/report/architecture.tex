@@ -1,0 +1,107 @@
+% Architecture Diagram for 3-Tier Web Application & AIOps Monitoring Framework
+% LaTeX TikZ Source
+
+\documentclass[tikz,border=10pt]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{shapes,arrows.meta,positioning,fit,backgrounds,calc}
+
+\begin{document}
+\begin{tikzpicture}[
+    font=\sffamily\footnotesize,
+    node distance=1.5cm and 1.8cm,
+    box/.style={draw, rounded corners=3pt, thick, align=center, fill=white, inner sep=6pt},
+    server/.style={draw, rectangle, rounded corners=5pt, thick, fill=blue!5, inner sep=8pt, align=left},
+    laptop/.style={draw, rectangle, rounded corners=5pt, thick, fill=green!5, inner sep=8pt, align=left},
+    edge/.style={-Latex, thick, draw=gray!80},
+    vpn/.style={draw=purple!70, dashed, thick, rounded corners=8pt, fill=purple!3},
+]
+
+% ================= AWS CLOUD =================
+\node[server, minimum width=4.2cm] (frontend) {
+    \textbf{\large Frontend VM} (\texttt{100.126.108.27}) \\
+    \textit{AWS EC2 t3.micro (Mumbai)} \\
+    \rule{3.8cm}{0.4pt} \\
+    $\bullet$ Nginx Reverse Proxy (:80) \\
+    $\bullet$ Zabbix Agent 2 (:10050) \\
+    $\bullet$ Grafana Alloy Log Shipper
+};
+
+\node[server, right=1.2cm of frontend, minimum width=4.2cm] (backend) {
+    \textbf{\large Backend VM} (\texttt{100.91.119.65}) \\
+    \textit{AWS EC2 t3.micro (Mumbai)} \\
+    \rule{3.8cm}{0.4pt} \\
+    $\bullet$ Demo Shop (Podman / FastAPI :8000) \\
+    $\bullet$ Prometheus \texttt{/metrics} \\
+    $\bullet$ Zabbix Agent 2 + Grafana Alloy
+};
+
+\node[server, right=1.2cm of backend, minimum width=4.2cm] (database) {
+    \textbf{\large Database VM} (\texttt{100.72.71.32}) \\
+    \textit{AWS EC2 t3.micro (Mumbai)} \\
+    \rule{3.8cm}{0.4pt} \\
+    $\bullet$ PostgreSQL 16 (Podman :5432) \\
+    $\bullet$ Persistent Shop Catalog Storage \\
+    $\bullet$ Zabbix Agent 2 + Grafana Alloy
+};
+
+% App Data Flows
+\draw[edge, double, draw=blue!70] (frontend) -- node[above]{\scriptsize Proxy :8000} (backend);
+\draw[edge, double, draw=blue!70] (backend) -- node[above]{\scriptsize SQL :5432} (database);
+
+% Fit AWS Cloud Boundary
+\begin{scope}[on background layer]
+    \node[draw=orange!80, thick, rounded corners=8pt, fill=orange!4, fit=(frontend) (backend) (database), inner sep=12pt] (awsbox) {};
+    \node[anchor=north west, font=\bfseries\small, text=orange!90!black] at (awsbox.north west) {AWS Cloud (ap-south-1, Mumbai)};
+\end{scope}
+
+% ================= TAILSCALE OVERLAY =================
+\node[draw=purple!80, fill=purple!10, rounded corners=4pt, thick, align=center, below=1.0cm of backend, minimum width=15cm] (tailscale) {
+    \textbf{Tailscale Encrypted WireGuard Mesh Network} (\texttt{100.64.0.0/10} Overlay)
+};
+
+\draw[Latex-Latex, thick, draw=purple!80] (frontend.south) -- (frontend.south |- tailscale.north);
+\draw[Latex-Latex, thick, draw=purple!80] (backend.south) -- (backend.south |- tailscale.north);
+\draw[Latex-Latex, thick, draw=purple!80] (database.south) -- (database.south |- tailscale.north);
+
+% ================= LOCAL LAPTOP =================
+\node[box, below=1.2cm of tailscale.south, xshift=-4.5cm, minimum width=4cm, fill=yellow!10] (monitoring) {
+    \textbf{Observability Stack} \\
+    \rule{3.5cm}{0.4pt} \\
+    $\bullet$ Zabbix 7.0 Server (:8085 / :10051) \\
+    $\bullet$ Loki Log Store (:3100) \\
+    $\bullet$ Prometheus Metric Scraper (:9090) \\
+    $\bullet$ Grafana Dashboards (:3000)
+};
+
+\node[box, below=1.2cm of tailscale.south, minimum width=4.5cm, fill=cyan!10] (agent) {
+    \textbf{Tiered Self-Healing Agent} \\
+    \rule{4.0cm}{0.4pt} \\
+    $\bullet$ Observer (Zabbix, Loki, Prometheus, SSH) \\
+    $\bullet$ T0 Rule Engine (\texttt{rules.py}) \\
+    $\bullet$ Deterministic Planner \& Cascade Resolver \\
+    $\bullet$ Fixed Action Allowlist Executor \\
+    $\bullet$ Multi-attempt Verifier
+};
+
+\node[box, below=1.2cm of tailscale.south, xshift=4.5cm, minimum width=3.8cm, fill=red!10] (models) {
+    \textbf{Inference Engines} \\
+    \rule{3.2cm}{0.4pt} \\
+    $\bullet$ \textbf{T1}: Ollama Mistral 7B \\
+    \quad (:11434, local GPU $\le$ 4096 ctx) \\
+    $\bullet$ \textbf{T2}: Groq Llama 3.1 8B (Cloud) \\
+    $\bullet$ \textbf{T3}: Human SRE Review
+};
+
+% Fits Laptop Boundary
+\begin{scope}[on background layer]
+    \node[laptop, fit=(monitoring) (agent) (models), inner sep=12pt] (laptopbox) {};
+    \node[anchor=north west, font=\bfseries\small, text=green!60!black] at (laptopbox.north west) {Local Engineering Station / Laptop (\texttt{100.111.49.33})};
+\end{scope}
+
+% Agent & Component Connections
+\draw[edge, draw=purple!80, Latex-Latex] (laptopbox.north) -- (tailscale.south);
+\draw[edge, Latex-Latex] (agent) -- node[above]{\scriptsize Scrapes \& Logs} (monitoring);
+\draw[edge, Latex-Latex] (agent) -- node[above]{\scriptsize Reasoning} (models);
+
+\end{tikzpicture}
+\end{document}

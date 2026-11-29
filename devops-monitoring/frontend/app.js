@@ -72,16 +72,36 @@ function serverCard(host, data) {
   </article>`;
 }
 
+function agentToken() {
+  let t='';
+  try { t=localStorage.getItem('agentToken')||''; } catch(e) {}
+  return t;
+}
+
 async function getJSON(url, options={}) {
-  const r=await fetch(url,{
+  const isAction=(options.method||'GET').toUpperCase()!=='GET';
+  let r=await doFetch(url, options, isAction?agentToken():'');
+  if(r.status===401 && isAction){
+    const t=prompt('Agent API token (AGENT_API_TOKEN in .env):')||'';
+    try { localStorage.setItem('agentToken', t); } catch(e) {}
+    r=await doFetch(url, options, t);
+  }
+  return handleJSON(r);
+}
+
+function doFetch(url, options, token) {
+  return fetch(url,{
     cache:'no-store',
     ...options,
     headers:{
       'Content-Type':'application/json',
+      ...(token?{'X-Agent-Token':token}:{}),
       ...(options.headers||{})
     }
   });
+}
 
+async function handleJSON(r) {
   const body=await r.json().catch(()=>({detail:r.statusText}));
 
   if(!r.ok) throw new Error(body.detail||body.error||`HTTP ${r.status}`);

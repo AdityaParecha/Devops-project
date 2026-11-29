@@ -1,0 +1,2 @@
+case,mode,context,started_at,detect_seconds,fix_seconds,correct_diagnosis,recovered,tier_used,llm_prompt_tokens,llm_output_tokens,llm_latency_seconds,explanation_correct,false_action,proposed_actions,agent_status,error
+healthy_control,tiered,compact,2026-11-24T10:23:26.538931+00:00,87.4,,True,True,T1,3467,203,30.78,False,False,,,

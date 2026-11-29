@@ -1,0 +1,18 @@
+\begin{table}[H]
+\centering
+\caption{Main results over 13 fault cases $\times$ 3 repeats (39 runs per mode), 15 concurrent shoppers. Mean $\pm$ SD across the 3 repeats; best in bold.}
+\label{tab:main}
+\begin{tabular}{lccc}
+\toprule
+Metric & Rules only (T0) & LLM only (T1) & Tiered (proposed) \\
+\midrule
+Correct diagnosis (\%) & 92.3 $\pm$ 0.0 & 76.9 $\pm$ 0.0 & \textbf{94.9 $\pm$ 4.4} \\
+Strict recovery (\%) & 90.0 $\pm$ 0.0 & 90.0 $\pm$ 0.0 & \textbf{93.3 $\pm$ 5.8} \\
+Correct explanation (\%) & 87.2 $\pm$ 4.4 & 0.0 $\pm$ 0.0 & \textbf{92.3 $\pm$ 7.7} \\
+Time to diagnosis (s) & \textbf{28.9 $\pm$ 5.9} & 74.0 $\pm$ 15.0 & 30.6 $\pm$ 11.4 \\
+Fix + verify time (s) & 3.6 $\pm$ 1.1 & 4.9 $\pm$ 2.0 & 4.2 $\pm$ 1.1 \\
+Unsafe/false actions & \textbf{0} & \textbf{0} & \textbf{0} \\
+LLM prompt tokens / run & -- & 2051 $\pm$ 0 & 239 $\pm$ 428 \\
+\bottomrule
+\end{tabular}
+\end{table}

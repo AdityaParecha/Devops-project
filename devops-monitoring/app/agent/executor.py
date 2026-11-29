@@ -2,6 +2,7 @@
 from typing import Any
 import paramiko
 from app.config import settings
+from .catalog import ACTIONS as CATALOG_ACTIONS
 
 
 class ExecutionRejected(RuntimeError):
@@ -26,6 +27,8 @@ class Executor:
             "description": "Restart PostgreSQL container on Database",
         },
     }
+
+    ACTIONS = {**ACTIONS, **CATALOG_ACTIONS}
 
     def __init__(self, timeout: int = 25):
         self.timeout = timeout

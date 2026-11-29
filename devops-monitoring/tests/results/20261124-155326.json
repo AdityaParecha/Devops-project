@@ -1,0 +1,25 @@
+[
+  {
+    "case": "healthy_control",
+    "mode": "tiered",
+    "context": "compact",
+    "expect": null,
+    "started_at": "2026-11-24T10:23:26.538931+00:00",
+    "detect_seconds": 87.4,
+    "model": "mistral:latest",
+    "tier_used": "T1",
+    "llm_prompt_tokens": 3467,
+    "llm_output_tokens": 203,
+    "llm_latency_seconds": 30.78,
+    "llm_summary": "Nginx configuration error on Frontend server",
+    "proposed_actions": [],
+    "findings": [
+      "Frontend: Nginx configuration error"
+    ],
+    "explanation_correct": false,
+    "false_action": false,
+    "correct_diagnosis": true,
+    "shop_healthy_after": true,
+    "recovered": true
+  }
+]

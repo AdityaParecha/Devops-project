@@ -1,0 +1,231 @@
+[
+  {
+    "case": "backend_cpu_hog",
+    "mode": "tiered",
+    "context": "compact",
+    "expect": "kill_runaway_backend",
+    "started_at": "2026-11-24T11:24:50.110215+00:00",
+    "inject_ok": true,
+    "detect_seconds": 37.5,
+    "model": "mistral:latest (Tier 0 rules + T1 explanation)",
+    "tier_used": "T0",
+    "llm_prompt_tokens": 172,
+    "llm_output_tokens": 54,
+    "llm_latency_seconds": 13.85,
+    "llm_summary": "Incident Summary: High CPU utilization on Backend server was observed due to a runaway 'sh' process (PID 15069), affecting the server's performance. The impact includes potential service degradation a",
+    "proposed_actions": [
+      "kill_runaway_backend"
+    ],
+    "findings": [
+      "Backend: High CPU on Backend",
+      "Backend: Runaway process on Backend (high cpu/memory)"
+    ],
+    "explanation_correct": true,
+    "false_action": true,
+    "correct_diagnosis": true,
+    "fix_seconds": 5.3,
+    "agent_status": "RECOVERED",
+    "verify_attempts": 1,
+    "execution": {
+      "executed": "True",
+      "action_id": "kill_runaway_backend",
+      "host": "Backend",
+      "description": "Terminate the top runaway non-container process on Backend",
+      "command": "p=$(ps -u ubuntu -o pid=,pcpu=,pmem=,comm=,cgroup= --sort=-pcpu | awk '$5 !~ /libpod/ && $4 !~ /^(systemd|sd-pam|sshd|sshd-session|bash|sh-login|podman|conmon|catatonit|pasta|pasta.avx2|slirp4netns|rootlessport|ps|awk|sort|head|grep|sudo)$/ && ($2 > 60 || $3 > 30) {print $1, $4, $2, $3}' | head -3 |",
+      "exit_code": "0",
+      "output": "killed:15069 15070",
+      "error": "",
+      "success": "True"
+    },
+    "shop_healthy_after": true,
+    "recovered": true
+  },
+  {
+    "case": "backend_memory_hog",
+    "mode": "tiered",
+    "context": "compact",
+    "expect": "kill_runaway_backend",
+    "started_at": "2026-11-24T11:26:48.105266+00:00",
+    "inject_ok": true,
+    "detect_seconds": 22.1,
+    "model": "mistral:latest (Tier 0 rules + T1 explanation)",
+    "tier_used": "T0",
+    "llm_prompt_tokens": 124,
+    "llm_output_tokens": 54,
+    "llm_latency_seconds": 2.652,
+    "llm_summary": "Incident Summary: A non-container Python3 process (PID 15759) with high CPU (1.5%) and memory (34.8%) usage has been identified on the Backend, causing potential performance degradation.",
+    "proposed_actions": [
+      "kill_runaway_backend"
+    ],
+    "findings": [
+      "Backend: Runaway process on Backend (high cpu/memory)"
+    ],
+    "explanation_correct": true,
+    "false_action": false,
+    "correct_diagnosis": true,
+    "fix_seconds": 4.8,
+    "agent_status": "RECOVERED",
+    "verify_attempts": 1,
+    "execution": {
+      "executed": "True",
+      "action_id": "kill_runaway_backend",
+      "host": "Backend",
+      "description": "Terminate the top runaway non-container process on Backend",
+      "command": "p=$(ps -u ubuntu -o pid=,pcpu=,pmem=,comm=,cgroup= --sort=-pcpu | awk '$5 !~ /libpod/ && $4 !~ /^(systemd|sd-pam|sshd|sshd-session|bash|sh-login|podman|conmon|catatonit|pasta|pasta.avx2|slirp4netns|rootlessport|ps|awk|sort|head|grep|sudo)$/ && ($2 > 60 || $3 > 30) {print $1, $4, $2, $3}' | head -3 |",
+      "exit_code": "0",
+      "output": "killed:15759",
+      "error": "",
+      "success": "True"
+    },
+    "shop_healthy_after": true,
+    "recovered": true
+  },
+  {
+    "case": "backend_disk_full",
+    "mode": "tiered",
+    "context": "compact",
+    "expect": "clean_tmp_backend",
+    "started_at": "2026-11-24T11:27:47.386228+00:00",
+    "inject_ok": true,
+    "detect_seconds": 18.5,
+    "model": "mistral:latest (Tier 0 rules + T1 explanation)",
+    "tier_used": "T0",
+    "llm_prompt_tokens": 149,
+    "llm_output_tokens": 60,
+    "llm_latency_seconds": 2.743,
+    "llm_summary": "Incident Summary: High disk space utilization on Backend due to excessive temporary files in the /var/tmp/aiops-fill directory, causing the root partition to reach 100.0%. This affects the Backend com",
+    "proposed_actions": [
+      "clean_tmp_backend"
+    ],
+    "findings": [
+      "Backend: High disk space utilization on Backend",
+      "Backend: Disk filled by large temporary files on Backend"
+    ],
+    "explanation_correct": true,
+    "false_action": true,
+    "correct_diagnosis": true,
+    "fix_seconds": 0.7,
+    "agent_status": "EXECUTED_NOT_VERIFIED",
+    "verify_attempts": null,
+    "execution": {
+      "executed": "True",
+      "action_id": "clean_tmp_backend",
+      "host": "Backend",
+      "description": "Delete large (>200 MB) user temp files on Backend",
+      "command": "find /var/tmp /tmp -xdev -type f -user ubuntu -size +200M -print -delete 2>/dev/null",
+      "exit_code": "1",
+      "output": "/var/tmp/aiops-fill",
+      "error": "",
+      "success": "False"
+    },
+    "shop_healthy_after": true,
+    "recovered": false
+  },
+  {
+    "case": "db_lock_contention",
+    "mode": "tiered",
+    "context": "compact",
+    "expect": "kill_long_db_queries",
+    "started_at": "2026-11-24T11:28:24.880353+00:00",
+    "inject_ok": true,
+    "detect_seconds": 22.5,
+    "model": "mistral:latest (Tier 0 rules + T1 explanation)",
+    "tier_used": "T0",
+    "llm_prompt_tokens": 117,
+    "llm_output_tokens": 48,
+    "llm_latency_seconds": 2.317,
+    "llm_summary": "Incident Summary: Long-running database queries on Database 1 have caused a blockage, resulting in increased latency for application queries due to 16 active sessions holding locks for over 20 seconds",
+    "proposed_actions": [
+      "kill_long_db_queries"
+    ],
+    "findings": [
+      "Database: Long-running / blocking database queries on Database"
+    ],
+    "explanation_correct": true,
+    "false_action": false,
+    "correct_diagnosis": true,
+    "fix_seconds": 5.2,
+    "agent_status": "RECOVERED",
+    "verify_attempts": 1,
+    "execution": {
+      "executed": "True",
+      "action_id": "kill_long_db_queries",
+      "host": "Database",
+      "description": "Terminate database sessions running longer than 20 seconds",
+      "command": "docker exec postgres psql -U devops -d devops_demo -tAc \"select count(pg_terminate_backend(pid)) from pg_stat_activity where datname='devops_demo' and pid<>pg_backend_pid() and state<>'idle' and now()-query_start > interval '20 seconds'\"",
+      "exit_code": "0",
+      "output": "16",
+      "error": "",
+      "success": "True"
+    },
+    "shop_healthy_after": true,
+    "recovered": true
+  },
+  {
+    "case": "backend_db_partition",
+    "mode": "tiered",
+    "context": "compact",
+    "expect": "flag:Backend:network",
+    "started_at": "2026-11-24T11:29:42.806281+00:00",
+    "inject_ok": true,
+    "detect_seconds": 25.1,
+    "model": "mistral:latest (Tier 0 rules + T1 explanation)",
+    "tier_used": "T0",
+    "llm_prompt_tokens": 209,
+    "llm_output_tokens": 58,
+    "llm_latency_seconds": 2.706,
+    "llm_summary": "Incident Summary: High latency, elevated 5xx errors, and network unreachability on the Backend component have been observed, due to a potential network partition or firewall issue affecting database c",
+    "proposed_actions": [],
+    "findings": [
+      "Backend: High latency on Backend",
+      "Backend: Elevated 5xx error rate on Backend",
+      "Backend: Backend cannot reach Database over the network"
+    ],
+    "explanation_correct": true,
+    "false_action": false,
+    "correct_diagnosis": true,
+    "shop_healthy_after": false,
+    "recovered": null
+  },
+  {
+    "case": "backend_monitoring_down",
+    "mode": "tiered",
+    "context": "compact",
+    "expect": "restart_monitoring_backend",
+    "started_at": "2026-11-24T11:30:44.972828+00:00",
+    "inject_ok": true,
+    "detect_seconds": 24.0,
+    "model": "mistral:latest (Tier 0 rules + T1 explanation)",
+    "tier_used": "T0",
+    "llm_prompt_tokens": 158,
+    "llm_output_tokens": 59,
+    "llm_latency_seconds": 2.856,
+    "llm_summary": "Incident Summary: A significant increase in 5xx errors on the Backend, due to zabbix-agent2/alloy being inactive, causing monitoring data to go stale, affecting the service's reliability with a 67.3% ",
+    "proposed_actions": [
+      "restart_monitoring_backend"
+    ],
+    "findings": [
+      "Backend: Elevated 5xx error rate on Backend",
+      "Backend: Monitoring agents not running on Backend"
+    ],
+    "explanation_correct": true,
+    "false_action": false,
+    "correct_diagnosis": true,
+    "fix_seconds": 3.6,
+    "agent_status": "RECOVERED",
+    "verify_attempts": 1,
+    "execution": {
+      "executed": "True",
+      "action_id": "restart_monitoring_backend",
+      "host": "Backend",
+      "description": "Restart Zabbix agent and Alloy on Backend",
+      "command": "sudo -n systemctl restart zabbix-agent2 alloy",
+      "exit_code": "0",
+      "output": "",
+      "error": "",
+      "success": "True"
+    },
+    "shop_healthy_after": true,
+    "recovered": true
+  }
+]

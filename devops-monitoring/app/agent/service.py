@@ -25,9 +25,9 @@ class DevOpsAgent:
         self._plans: dict[str, dict] = {}
         self._lock = RLock()
 
-    def investigate(self) -> dict:
+    def investigate(self, mode: str | None = None, context: str | None = None) -> dict:
         evidence = self.observer.collect()
-        diagnosis = self.reasoner.analyze(evidence)
+        diagnosis = self.reasoner.analyze(evidence, mode=mode, context=context)
         plans = self.planner.create_plans(diagnosis, evidence)
         with self._lock:
             for plan in plans:
@@ -37,8 +37,16 @@ class DevOpsAgent:
                 }
         return {
             "generated_at": datetime.now(timezone.utc).isoformat(),
-            "agent_status": diagnosis.status, "summary": diagnosis.summary,
-            "diagnosis": diagnosis.to_dict(), "plans": [p.to_dict() for p in plans],
+            "agent_status": diagnosis.status,
+            "summary": diagnosis.summary,
+            "tier": diagnosis.tier,
+            "tokens": diagnosis.tokens,
+            "prompt_eval_count": diagnosis.tokens.get("prompt_eval_count"),
+            "eval_count": diagnosis.tokens.get("eval_count"),
+            "total_duration": diagnosis.tokens.get("total_duration"),
+            "duration_seconds": diagnosis.tokens.get("duration_seconds"),
+            "diagnosis": diagnosis.to_dict(),
+            "plans": [p.to_dict() for p in plans],
             "evidence_summary": {
                 "zabbix_connected": evidence.get("monitoring", {}).get("connected", False),
                 "ssh_hosts_connected": [k for k, v in evidence.get("ssh", {}).items() if v.get("connected")],
@@ -76,6 +84,14 @@ class DevOpsAgent:
         try:
             execution = self.executor.execute(plan["action_id"], approved=True, target_host=plan["affected_host"])
             verification = self.verifier.verify(plan["action_id"]) if execution.get("success") else {"verified": False, "status": "NOT_RUN"}
+
+            # Cascade resolution: if database was restarted successfully, check if backend container also needs restart
+            if plan["action_id"] == "restart_database" and execution.get("success") and verification.get("verified"):
+                backend_check = self.verifier._ssh("backend", "docker inspect -f '{{.State.Status}}' devops-demo-app")
+                if backend_check.get("connected") and backend_check.get("output", "").strip().lower() in {"exited", "dead"}:
+                    self.executor.execute("restart_backend", approved=True, target_host="Backend")
+                    self.verifier.verify("restart_backend")
+
             final_status = "RECOVERED" if execution.get("success") and verification.get("verified") else "EXECUTED_NOT_VERIFIED"
         except Exception as exc:
             execution = {"executed": False, "success": False, "error": f"{type(exc).__name__}: {exc}"}

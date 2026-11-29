@@ -2,8 +2,22 @@
 from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Callable
+import os
 import paramiko
+import requests
 from app.config import settings
+from .catalog import EXTRA_DIAGNOSTICS
+
+PROMETHEUS_URL = os.getenv("PROMETHEUS_URL", "http://localhost:9090").rstrip("/")
+# Shop request metrics over the last 2 minutes (fault endpoints and /metrics excluded).
+_SEL = 'path!~"/metrics|/api/fault.*"'
+PROM_QUERIES = {
+    "scrape_up": 'max(up{job="shop"})',
+    "requests_per_second": f'sum(rate(app_http_requests_total{{{_SEL}}}[2m]))',
+    "error_ratio_5xx": f'(sum(rate(app_http_requests_total{{{_SEL},status=~"5.."}}[2m])) or vector(0)) / sum(rate(app_http_requests_total{{{_SEL}}}[2m]))',
+    "latency_p95_seconds": f'histogram_quantile(0.95, sum by (le) (rate(app_http_request_duration_seconds_bucket{{{_SEL}}}[2m])))',
+    "latency_p50_seconds": f'histogram_quantile(0.50, sum by (le) (rate(app_http_request_duration_seconds_bucket{{{_SEL}}}[2m])))',
+}
 
 
 class Observer:
@@ -69,6 +83,7 @@ class Observer:
             result["connected"] = True
             commands = dict(self.COMMON_COMMANDS)
             commands.update(self.HOST_COMMANDS.get(server_key, {}))
+            commands.update(EXTRA_DIAGNOSTICS.get(server_key, {}))
             for name, command in commands.items():
                 try:
                     result["diagnostics"][name] = self._run_ssh_command(client, command)
@@ -82,6 +97,20 @@ class Observer:
         finally:
             client.close()
         return result
+
+    def _prometheus(self) -> dict:
+        """Latency / error-rate / traffic for the shop. Values are None when there is no traffic."""
+        out: dict = {}
+        try:
+            for name, query in PROM_QUERIES.items():
+                r = requests.get(f"{PROMETHEUS_URL}/api/v1/query", params={"query": query}, timeout=5)
+                r.raise_for_status()
+                result = r.json()["data"]["result"]
+                value = float(result[0]["value"][1]) if result else None
+                out[name] = None if value is None or value != value else round(value, 4)  # NaN -> None
+        except Exception as exc:
+            return {"error": f"{type(exc).__name__}: {exc}"}
+        return out
 
     def collect(self) -> dict:
         evidence = {
@@ -98,6 +127,10 @@ class Observer:
         except Exception as exc:
             evidence["monitoring"] = {"connected": False, "error": str(exc)}
             evidence["collection_warnings"].append(f"Zabbix collection failed: {exc}")
+
+        evidence["app_metrics"] = self._prometheus()
+        if "error" in evidence["app_metrics"]:
+            evidence["collection_warnings"].append(f"Prometheus collection failed: {evidence['app_metrics']['error']}")
 
         for server in settings.servers.values():
             host = server["name"]

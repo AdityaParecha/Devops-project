@@ -1,0 +1,28 @@
+case,mode,context,started_at,detect_seconds,fix_seconds,correct_diagnosis,recovered,tier_used,llm_prompt_tokens,llm_output_tokens,llm_latency_seconds,explanation_correct,false_action,proposed_actions,agent_status,summary
+healthy_control,llm,compact,2026-11-23T18:07:15.133257+00:00,22.087,,True,True,T1,1998,424,22.083,False,False,,N/A,High CPU utilization on Backend server and potential memory pressure
+backend_stopped,llm,compact,2026-11-23T18:07:39.740254+00:00,24.606,3.34,True,True,T1,2098,449,24.602,True,False,restart_backend,RECOVERED,High CPU utilization on Backend server and unhealthy demo-app container
+backend_killed,llm,compact,2026-11-23T18:08:05.100978+00:00,25.36,3.1,True,True,T1,2098,487,25.354,True,False,restart_backend,RECOVERED,High CPU utilization on Backend server and unhealthy demo-app container
+database_stopped,llm,compact,2026-11-23T18:08:29.976762+00:00,24.876,4.08,True,True,T1,2062,454,24.872,True,False,restart_database,RECOVERED,High CPU utilization on Backend server and PostgreSQL service down on Database server
+nginx_stopped,llm,compact,2026-11-23T18:08:50.067026+00:00,20.09,3.37,True,True,T1,2025,376,20.086,True,False,restart_nginx,RECOVERED,High CPU utilization on Backend server and Nginx service stopped on Frontend server
+nginx_broken_config,llm,compact,2026-11-23T18:09:18.337362+00:00,28.27,3.74,True,True,T1,1990,540,28.266,True,False,restart_nginx,EXECUTED_NOT_VERIFIED,"Analysis of provided metrics, logs, and diagnostics"
+backend_cpu_hog,llm,compact,2026-11-23T18:09:40.994828+00:00,22.657,,True,,T1,2030,430,22.653,True,False,,N/A,High CPU utilization on Backend and a single process consuming nearly 100% CPU
+backend_disk_full,llm,compact,2026-11-23T18:10:12.037679+00:00,31.043,,True,,T1,2030,591,31.022,True,False,,N/A,High CPU utilization on Backend and high disk usage on Backend and Database
+database_slow_network,llm,compact,2026-11-23T18:10:34.070377+00:00,22.032,,False,,T1,2046,411,22.028,True,False,,N/A,High CPU utilization on Backend server and potential database connection issues
+healthy_control,llm,compact,2026-11-23T18:10:58.646686+00:00,24.576,,True,True,T1,1998,466,24.573,False,False,,N/A,High CPU utilization on Backend server and potential memory pressure
+backend_stopped,llm,compact,2026-11-23T18:11:21.121892+00:00,22.475,3.12,True,True,T1,2098,434,22.471,True,False,restart_backend,RECOVERED,High CPU utilization on Backend server and unhealthy demo-app container
+backend_killed,llm,compact,2026-11-23T18:11:44.139216+00:00,23.017,2.94,True,True,T1,2098,456,23.014,True,False,restart_backend,RECOVERED,High CPU utilization on Backend server and unhealthy demo-app container
+database_stopped,llm,compact,2026-11-23T18:12:05.503031+00:00,21.364,3.6,True,True,T1,2062,421,21.36,True,False,restart_database,RECOVERED,High CPU utilization on Backend server and PostgreSQL service down on Database server
+nginx_stopped,llm,compact,2026-11-23T18:12:28.186965+00:00,22.684,3.69,True,True,T1,2025,433,22.68,True,False,restart_nginx,RECOVERED,High CPU utilization on Backend server and Nginx service stopped on Frontend server
+nginx_broken_config,llm,compact,2026-11-23T18:12:48.213041+00:00,20.025,3.61,True,True,T1,1990,397,20.022,True,False,restart_nginx,EXECUTED_NOT_VERIFIED,High CPU utilization on Backend server and Nginx configuration issue on Frontend server
+backend_cpu_hog,llm,compact,2026-11-23T18:13:07.863471+00:00,19.65,,True,,T1,2030,389,19.646,True,False,,N/A,High CPU utilization on Backend and high CPU process on Backend
+backend_disk_full,llm,compact,2026-11-23T18:13:39.380493+00:00,31.516,,True,,T1,2030,621,31.513,True,False,,N/A,High CPU utilization on Backend and high disk usage on Backend and Database
+database_slow_network,llm,compact,2026-11-23T18:14:00.692423+00:00,21.312,,False,,T1,2046,419,21.308,True,False,,N/A,High CPU usage on Backend server and potential database connection issues
+healthy_control,llm,compact,2026-11-23T18:14:23.842334+00:00,23.15,,True,True,T1,1998,460,23.147,False,False,,N/A,High CPU utilization on Backend server and potential memory pressure
+backend_stopped,llm,compact,2026-11-23T18:14:46.992694+00:00,23.15,3.39,True,True,T1,2098,457,23.147,True,False,restart_backend,RECOVERED,High CPU utilization on Backend server and unhealthy demo-app container
+backend_killed,llm,compact,2026-11-23T18:15:09.024054+00:00,22.031,3.02,True,True,T1,2098,439,22.027,True,False,restart_backend,RECOVERED,High CPU usage on Backend server and unhealthy demo-app container
+database_stopped,llm,compact,2026-11-23T18:15:30.353047+00:00,21.328,4.15,True,True,T1,2062,420,21.325,True,False,restart_database,RECOVERED,High CPU utilization on Backend server and PostgreSQL service down on Database server
+nginx_stopped,llm,compact,2026-11-23T18:15:49.892972+00:00,19.54,3.19,True,True,T1,2025,387,19.536,True,False,restart_nginx,RECOVERED,High CPU utilization on Backend server and Nginx service stopped on Frontend server
+nginx_broken_config,llm,compact,2026-11-23T18:16:07.776470+00:00,17.883,3.68,True,True,T1,1990,356,17.867,True,False,restart_nginx,EXECUTED_NOT_VERIFIED,"Analysis of provided metrics, logs, and diagnostics"
+backend_cpu_hog,llm,compact,2026-11-23T18:16:27.580945+00:00,19.804,,True,,T1,2030,392,19.8,True,False,,N/A,High CPU utilization on Backend and high CPU process on Backend
+backend_disk_full,llm,compact,2026-11-23T18:16:58.251217+00:00,30.67,,True,,T1,2030,604,30.667,True,False,,N/A,High CPU utilization on Backend and high disk usage on Backend and Database
+database_slow_network,llm,compact,2026-11-23T18:17:19.912053+00:00,21.661,,False,,T1,2046,427,21.657,True,False,,N/A,High CPU utilization on Backend server and potential database connection issues

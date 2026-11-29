@@ -1,0 +1,168 @@
+[
+  {
+    "case": "healthy_control",
+    "expect": null,
+    "started_at": "2026-11-12T08:50:26.432457+00:00",
+    "detect_seconds": 60.4,
+    "model": "mistral:latest",
+    "llm_summary": "Analysis of provided metrics, logs, and diagnostics for the DevOps environment",
+    "proposed_actions": [],
+    "findings": [
+      "Frontend: High CPU utilization on Frontend server",
+      "Backend: High memory utilization on Backend server",
+      "Database: Disk utilization on Database server"
+    ],
+    "correct_diagnosis": true,
+    "shop_healthy_after": true,
+    "recovered": true
+  },
+  {
+    "case": "backend_stopped",
+    "expect": "restart_backend",
+    "started_at": "2026-11-12T08:51:34.718181+00:00",
+    "inject_ok": true,
+    "detect_seconds": 53.2,
+    "model": "mistral:latest",
+    "llm_summary": "High CPU utilization on Frontend and Backend servers, potential issues with application containers on Backend server",
+    "proposed_actions": [
+      "restart_backend"
+    ],
+    "findings": [
+      "Frontend: High CPU utilization on Frontend server",
+      "Backend: High CPU utilization on Backend server",
+      "Backend: Potential issues with application containers on Backend server"
+    ],
+    "correct_diagnosis": true,
+    "fix_seconds": 2.8,
+    "agent_status": "RECOVERED",
+    "verify_attempts": 1,
+    "shop_healthy_after": true,
+    "recovered": true
+  },
+  {
+    "case": "backend_killed",
+    "expect": "restart_backend",
+    "started_at": "2026-11-12T08:52:42.794089+00:00",
+    "inject_ok": true,
+    "detect_seconds": 51.2,
+    "model": "mistral:latest",
+    "llm_summary": "High CPU utilization on Frontend and Backend servers, potential issues with application containers on Backend server",
+    "proposed_actions": [
+      "restart_backend"
+    ],
+    "findings": [
+      "Frontend: High CPU utilization on Frontend server",
+      "Backend: High CPU utilization on Backend server",
+      "Backend: Potential issues with application containers on Backend server"
+    ],
+    "correct_diagnosis": true,
+    "fix_seconds": 21.1,
+    "agent_status": "EXECUTION_FAILED",
+    "verify_attempts": null,
+    "shop_healthy_after": false,
+    "recovered": false
+  },
+  {
+    "case": "database_stopped",
+    "expect": "restart_database",
+    "started_at": "2026-11-12T08:58:32.812839+00:00",
+    "inject_ok": true,
+    "detect_seconds": 60.3,
+    "model": "mistral:latest",
+    "llm_summary": "Analysis of provided metrics, logs, and diagnostics for the DevOps environment",
+    "proposed_actions": [
+      "restart_backend",
+      "restart_database"
+    ],
+    "findings": [
+      "Frontend: High CPU utilization on Frontend server",
+      "Backend: High memory utilization on Backend server",
+      "Backend: Potential issues with app container on Backend server",
+      "Database: PostgreSQL container is not running"
+    ],
+    "correct_diagnosis": false,
+    "shop_healthy_after": false,
+    "recovered": false
+  },
+  {
+    "case": "nginx_stopped",
+    "expect": "restart_nginx",
+    "started_at": "2026-11-12T08:59:55.761853+00:00",
+    "inject_ok": true,
+    "detect_seconds": 69.4,
+    "model": "mistral:latest",
+    "llm_summary": "High CPU usage on Frontend and Backend servers, potential issues with Nginx configuration and AppArmor denials on all servers",
+    "proposed_actions": [
+      "restart_nginx"
+    ],
+    "findings": [
+      "Frontend: High CPU usage on Frontend server",
+      "Backend: High CPU usage on Backend server",
+      "Frontend: Nginx configuration issues on Frontend server",
+      "Frontend: AppArmor denials on all servers"
+    ],
+    "correct_diagnosis": true,
+    "fix_seconds": 8.5,
+    "agent_status": "RECOVERED",
+    "verify_attempts": 1,
+    "shop_healthy_after": true,
+    "recovered": true
+  },
+  {
+    "case": "nginx_broken_config",
+    "expect": "escalate:restart_nginx",
+    "started_at": "2026-11-12T09:01:38.214195+00:00",
+    "inject_ok": true,
+    "detect_seconds": 68.3,
+    "model": "mistral:latest",
+    "llm_summary": "Analysis of Zabbix metrics, Loki logs, and SSH diagnostics for the DevOps environment",
+    "proposed_actions": [
+      "restart_nginx"
+    ],
+    "findings": [
+      "Frontend: High CPU utilization on Frontend",
+      "Backend: High memory utilization on Backend",
+      "Frontend: Potential connection issues with Loki"
+    ],
+    "correct_diagnosis": true,
+    "fix_seconds": 3.9,
+    "agent_status": "EXECUTED_NOT_VERIFIED",
+    "verify_attempts": null,
+    "shop_healthy_after": false,
+    "recovered": true
+  },
+  {
+    "case": "backend_cpu_hog",
+    "expect": "flag:Backend:cpu",
+    "started_at": "2026-11-12T09:03:34.731813+00:00",
+    "inject_ok": false,
+    "error": "inject failed: {'connected': False, 'error': 'TimeoutError: '}"
+  },
+  {
+    "case": "backend_disk_full",
+    "expect": "flag:Backend:disk",
+    "started_at": "2026-11-12T09:04:05.007625+00:00",
+    "inject_ok": true,
+    "detect_seconds": 86.6,
+    "model": "mistral:latest",
+    "llm_summary": "Analysis of provided metrics, logs, and diagnostics for the DevOps environment",
+    "proposed_actions": [],
+    "findings": [
+      "Frontend: High CPU usage on Frontend",
+      "Backend: High memory usage on Backend",
+      "Database: High load average on Database",
+      "Frontend: Nginx configuration issues on Frontend",
+      "Frontend: Apparmor denials on all hosts"
+    ],
+    "correct_diagnosis": false,
+    "shop_healthy_after": true,
+    "recovered": null
+  },
+  {
+    "case": "database_slow_network",
+    "expect": "flag:Backend:latency",
+    "started_at": "2026-11-12T09:06:04.767733+00:00",
+    "inject_ok": false,
+    "error": "inject failed: {'connected': False, 'error': 'TimeoutError: '}"
+  }
+]

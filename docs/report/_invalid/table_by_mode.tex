@@ -1,0 +1,14 @@
+\begin{table}[htbp]
+\centering
+\small
+\caption{Overall Performance Comparison Across Agent Operating Modes}
+\label{tab:mode_comparison}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\textbf{Mode} & \textbf{Diag. Accuracy} & \textbf{Expl. Accuracy} & \textbf{False Actions} & \textbf{Mean Prompt Tok.} & \textbf{Mean Detect Time} \\ \midrule
+\textbf{Rules} & 100.0\% & 100.0\% & \textbf{0} & \textbf{0} & \textbf{$0.00 \pm 0.00\text{ s}$} \\
+\textbf{Llm} & 88.9\% & 88.9\% & 0 & 2042 & $23.22 \pm 3.55\text{ s}$ \\
+\textbf{Tiered} & \textbf{100.0\%} & \textbf{88.9\%} & \textbf{0} & 333 & $4.79 \pm 6.15\text{ s}$ \\
+\bottomrule
+\end{tabular}
+\end{table}

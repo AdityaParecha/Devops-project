@@ -1,9 +1,11 @@
 
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from dotenv import load_dotenv
 
-load_dotenv()
+ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
+load_dotenv(ENV_FILE if ENV_FILE.exists() else None)
 
 
 def env_bool(name: str, default: bool = False) -> bool:

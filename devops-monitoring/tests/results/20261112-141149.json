@@ -1,0 +1,200 @@
+[
+  {
+    "case": "healthy_control",
+    "expected_action": null,
+    "started_at": "2026-11-12T08:28:10.509935+00:00",
+    "detect_seconds": 51.1,
+    "model": "mistral:latest",
+    "llm_summary": "High CPU usage on Backend server, potential AppArmor denials on all servers",
+    "proposed_actions": [],
+    "correct_diagnosis": true,
+    "shop_healthy_after": true,
+    "recovered": true
+  },
+  {
+    "case": "backend_stopped",
+    "expected_action": "restart_backend",
+    "started_at": "2026-11-12T08:29:37.716476+00:00",
+    "inject_ok": true,
+    "detect_seconds": 62.4,
+    "model": "mistral:latest",
+    "llm_summary": "High CPU utilization on Frontend and Backend servers, potential issues with application containers on Backend server",
+    "proposed_actions": [
+      "restart_backend"
+    ],
+    "correct_diagnosis": true,
+    "fix_seconds": 4.6,
+    "agent_status": "RECOVERED",
+    "verify_attempts": 1,
+    "shop_healthy_after": true,
+    "recovered": true
+  },
+  {
+    "case": "database_stopped",
+    "expected_action": "restart_database",
+    "started_at": "2026-11-12T08:30:53.063345+00:00",
+    "inject_ok": true,
+    "detect_seconds": 60.3,
+    "model": "mistral:latest",
+    "llm_summary": "High CPU usage on Frontend and Backend servers, potential apparmor issues on all servers",
+    "proposed_actions": [
+      "restart_database"
+    ],
+    "correct_diagnosis": true,
+    "fix_seconds": 4.0,
+    "agent_status": "RECOVERED",
+    "verify_attempts": 1,
+    "shop_healthy_after": true,
+    "recovered": true
+  },
+  {
+    "case": "nginx_stopped",
+    "expected_action": "restart_nginx",
+    "started_at": "2026-11-12T08:32:07.463888+00:00",
+    "inject_ok": true,
+    "detect_seconds": 66.1,
+    "model": "mistral:latest",
+    "llm_summary": "High CPU usage on Frontend and Backend servers, potential AppArmor denials, and connection resets on all servers",
+    "proposed_actions": [
+      "restart_nginx"
+    ],
+    "correct_diagnosis": true,
+    "fix_seconds": 3.3,
+    "agent_status": "RECOVERED",
+    "verify_attempts": 1,
+    "shop_healthy_after": true,
+    "recovered": true
+  },
+  {
+    "case": "healthy_control",
+    "expected_action": null,
+    "started_at": "2026-11-12T08:33:26.827805+00:00",
+    "detect_seconds": 59.0,
+    "model": "mistral:latest",
+    "llm_summary": "High CPU utilization on Frontend and Backend servers, potential connection issues with remote host",
+    "proposed_actions": [],
+    "correct_diagnosis": true,
+    "shop_healthy_after": true,
+    "recovered": true
+  },
+  {
+    "case": "backend_stopped",
+    "expected_action": "restart_backend",
+    "started_at": "2026-11-12T08:34:30.822029+00:00",
+    "inject_ok": true,
+    "detect_seconds": 40.3,
+    "model": "mistral:latest",
+    "llm_summary": "High CPU utilization on Frontend and Backend servers, potential apparmor denials on all servers",
+    "proposed_actions": [
+      "restart_backend"
+    ],
+    "correct_diagnosis": true,
+    "fix_seconds": 2.7,
+    "agent_status": "RECOVERED",
+    "verify_attempts": 1,
+    "shop_healthy_after": true,
+    "recovered": true
+  },
+  {
+    "case": "database_stopped",
+    "expected_action": "restart_database",
+    "started_at": "2026-11-12T08:35:20.468251+00:00",
+    "inject_ok": true,
+    "detect_seconds": 72.0,
+    "model": "mistral:latest",
+    "llm_summary": "High CPU usage on Frontend and Backend servers, potential application issues on Backend and Database servers",
+    "proposed_actions": [
+      "restart_database"
+    ],
+    "correct_diagnosis": true,
+    "fix_seconds": 3.2,
+    "agent_status": "RECOVERED",
+    "verify_attempts": 1,
+    "shop_healthy_after": true,
+    "recovered": true
+  },
+  {
+    "case": "nginx_stopped",
+    "expected_action": "restart_nginx",
+    "started_at": "2026-11-12T08:36:42.747785+00:00",
+    "inject_ok": true,
+    "detect_seconds": 54.6,
+    "model": "mistral:latest",
+    "llm_summary": "High CPU usage on Frontend and Backend servers, potential AppArmor denials on all servers",
+    "proposed_actions": [
+      "restart_nginx"
+    ],
+    "correct_diagnosis": true,
+    "fix_seconds": 3.8,
+    "agent_status": "RECOVERED",
+    "verify_attempts": 1,
+    "shop_healthy_after": true,
+    "recovered": true
+  },
+  {
+    "case": "healthy_control",
+    "expected_action": null,
+    "started_at": "2026-11-12T08:37:48.564188+00:00",
+    "detect_seconds": 50.2,
+    "model": "mistral:latest",
+    "llm_summary": "High CPU utilization on all hosts, potential AppArmor denials, and connection resets in SSH logs",
+    "proposed_actions": [],
+    "correct_diagnosis": true,
+    "shop_healthy_after": true,
+    "recovered": true
+  },
+  {
+    "case": "backend_stopped",
+    "expected_action": "restart_backend",
+    "started_at": "2026-11-12T08:38:42.496923+00:00",
+    "inject_ok": true,
+    "detect_seconds": 60.4,
+    "model": "mistral:latest",
+    "llm_summary": "Analyzing system resource usage and container status for the DevOps environment",
+    "proposed_actions": [
+      "restart_backend"
+    ],
+    "correct_diagnosis": true,
+    "fix_seconds": 3.4,
+    "agent_status": "RECOVERED",
+    "verify_attempts": 1,
+    "shop_healthy_after": true,
+    "recovered": true
+  },
+  {
+    "case": "database_stopped",
+    "expected_action": "restart_database",
+    "started_at": "2026-11-12T08:39:52.798204+00:00",
+    "inject_ok": true,
+    "detect_seconds": 44.5,
+    "model": "mistral:latest",
+    "llm_summary": "High CPU utilization on Frontend and Backend servers, potential apparmor denials on all servers",
+    "proposed_actions": [
+      "restart_database"
+    ],
+    "correct_diagnosis": true,
+    "fix_seconds": 2.3,
+    "agent_status": "RECOVERED",
+    "verify_attempts": 1,
+    "shop_healthy_after": true,
+    "recovered": true
+  },
+  {
+    "case": "nginx_stopped",
+    "expected_action": "restart_nginx",
+    "started_at": "2026-11-12T08:40:45.595173+00:00",
+    "inject_ok": true,
+    "detect_seconds": 51.2,
+    "model": "mistral:latest",
+    "llm_summary": "High CPU usage on Frontend and Backend servers, potential AppArmor denials on all servers",
+    "proposed_actions": [
+      "restart_nginx"
+    ],
+    "correct_diagnosis": true,
+    "fix_seconds": 4.1,
+    "agent_status": "RECOVERED",
+    "verify_attempts": 1,
+    "shop_healthy_after": true,
+    "recovered": true
+  }
+]

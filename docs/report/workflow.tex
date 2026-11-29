@@ -1,0 +1,134 @@
+% Tiered Autonomous Self-Healing Workflow Diagram
+% LaTeX TikZ Source
+
+\documentclass[tikz,border=10pt]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{shapes,arrows.meta,positioning,calc,fit}
+
+\begin{document}
+\begin{tikzpicture}[
+    font=\sffamily\small,
+    node distance=1.1cm and 1.2cm,
+    stepnode/.style={draw, rectangle, rounded corners=4pt, thick, align=center, fill=blue!8, inner sep=6pt, minimum width=2.8cm},
+    decision/.style={draw, diamond, aspect=1.8, thick, align=center, fill=orange!15, inner sep=2pt, font=\sffamily\footnotesize},
+    tiernode/.style={draw, rectangle, rounded corners=3pt, thick, align=center, fill=teal!10, inner sep=5pt, minimum width=2.6cm},
+    actionnode/.style={draw, rectangle, rounded corners=4pt, thick, align=center, fill=green!15, inner sep=6pt, minimum width=2.8cm},
+    warnnode/.style={draw, rectangle, rounded corners=4pt, thick, align=center, fill=red!15, inner sep=6pt, minimum width=2.8cm},
+    flow/.style={-Latex, thick, draw=gray!80},
+    altflow/.style={-Latex, thick, dashed, draw=gray!70},
+]
+
+% Phase 1: Observation
+\node[stepnode, fill=indigo!10] (observe) {
+    \textbf{1. Observe} \\
+    \scriptsize Zabbix, Loki Logs, SSH Diags, \\
+    \scriptsize Prometheus Metrics ($p_{95}$, 5xx)
+};
+
+% Phase 2: Tier 0 Deterministic Rules
+\node[decision, below=0.8cm of observe] (t0_rules) {
+    \textbf{Tier 0: Rules} \\
+    \scriptsize Thresholds / Service State?
+};
+\draw[flow] (observe) -- (t0_rules);
+
+% T0 Matched
+\node[tiernode, left=1.4cm of t0_rules] (t0_explain) {
+    \textbf{T0 Confirmed Cause} \\
+    \scriptsize Prompt Mistral for \\
+    \scriptsize Grounded Summary
+};
+\draw[flow] (t0_rules) -- node[above]{\scriptsize Yes} (t0_explain);
+
+% T1 LLM
+\node[decision, below=1.0cm of t0_rules] (t1_llm) {
+    \textbf{Tier 1: Mistral 7B} \\
+    \scriptsize High Confidence ($\ge 0.5$)?
+};
+\draw[flow] (t0_rules) -- node[right]{\scriptsize No (Ambiguous)} (t1_llm);
+
+\node[tiernode, left=1.4cm of t1_llm] (t1_success) {
+    \textbf{T1 Diagnosis} \\
+    \scriptsize Root Cause Isolated
+};
+\draw[flow] (t1_llm) -- node[above]{\scriptsize Yes} (t1_success);
+
+% T2 Cloud LLM
+\node[decision, below=1.0cm of t1_llm] (t2_groq) {
+    \textbf{Tier 2: Cloud LLM} \\
+    \scriptsize Groq Llama 3.1 8B?
+};
+\draw[flow] (t1_llm) -- node[right]{\scriptsize No / Unavail} (t2_groq);
+
+\node[tiernode, left=1.4cm of t2_groq] (t2_success) {
+    \textbf{T2 Diagnosis} \\
+    \scriptsize Cloud LLM Cause
+};
+\draw[flow] (t2_groq) -- node[above]{\scriptsize Yes} (t2_success);
+
+% T3 Human Review
+\node[warnnode, below=0.9cm of t2_groq] (t3_human) {
+    \textbf{Tier 3: Human SRE} \\
+    \scriptsize Unresolved / Ambiguous Anomaly
+};
+\draw[flow] (t2_groq) -- node[right]{\scriptsize No / Skipped} (t3_human);
+
+% Phase 3: Planning
+\node[stepnode, fill=purple!10, right=2.8cm of t0_rules] (planner) {
+    \textbf{2. Deterministic Plan} \\
+    \scriptsize Strict Allowlist \& \\
+    \scriptsize Cascade Suppression
+};
+
+\draw[flow] (t0_explain.east) to[out=20, in=160] (planner.west);
+\draw[flow] (t1_success.east) to[out=20, in=190] (planner.west);
+\draw[flow] (t2_success.east) to[out=20, in=210] (planner.west);
+\draw[flow] (t3_human.east) -| node[pos=0.2, above]{\scriptsize Manual Plan} (planner.south);
+
+% Phase 4: Human Approval
+\node[decision, below=0.9cm of planner, fill=yellow!20] (approval) {
+    \textbf{3. Human Approval} \\
+    \scriptsize Explicit Gate (\texttt{approve=true})?
+};
+\draw[flow] (planner) -- (approval);
+
+% Rejected
+\node[warnnode, right=1.2cm of approval] (rejected) {
+    \textbf{Rejected / Aborted} \\
+    \scriptsize No Actions Taken
+};
+\draw[flow] (approval) -- node[above]{\scriptsize No} (rejected);
+
+% Phase 5: Execution
+\node[actionnode, below=0.9cm of approval] (execute) {
+    \textbf{4. Allowlist Execute} \\
+    \scriptsize Paramiko SSH Execution \\
+    \scriptsize (restart\_nginx, restart\_backend, ...)
+};
+\draw[flow] (approval) -- node[right]{\scriptsize Yes} (execute);
+
+% Phase 6: Verification
+\node[decision, below=0.9cm of execute] (verify) {
+    \textbf{5. Multi-Probe Verify} \\
+    \scriptsize 6 retries @ 5s interval \\
+    \scriptsize HTTP 200 \& Container State?
+};
+\draw[flow] (execute) -- (verify);
+
+% Final Status
+\node[actionnode, fill=green!25, left=1.2cm of verify] (recovered) {
+    \textbf{RECOVERED} \\
+    \scriptsize Cascade re-check \\
+    \scriptsize Service Healthy
+};
+\draw[flow] (verify) -- node[above]{\scriptsize Yes} (recovered);
+
+\node[warnnode, right=1.2cm of verify] (escalated) {
+    \textbf{ESCALATED} \\
+    \scriptsize EXECUTED\_NOT\_VERIFIED \\
+    \scriptsize Configuration/Root Fix Needed
+};
+\draw[flow] (verify) -- node[above]{\scriptsize No} (escalated);
+
+\end{tikzpicture}
+\end{document}

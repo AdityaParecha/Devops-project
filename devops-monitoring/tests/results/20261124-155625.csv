@@ -1,0 +1,2 @@
+case,mode,context,started_at,detect_seconds,fix_seconds,correct_diagnosis,recovered,tier_used,llm_prompt_tokens,llm_output_tokens,llm_latency_seconds,explanation_correct,false_action,proposed_actions,agent_status,error
+backend_stopped,tiered,compact,2026-11-24T10:26:25.931025+00:00,43.8,13.1,True,True,T0,99,30,2.381,True,False,restart_backend,RECOVERED,

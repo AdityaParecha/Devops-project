@@ -1,0 +1,38 @@
+% Parameter Table for Self-Healing DevOps/AIOps Monitoring Agent
+% Research Paper Artifact
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{System Hyperparameters, Thresholds, and Experimental Configuration}
+\label{tab:system_parameters}
+\begin{tabular}{@{}llll@{}}
+\toprule
+\textbf{Category} & \textbf{Parameter} & \textbf{Value} & \textbf{Description / Rationale} \\ \midrule
+\multirow{4}{*}{\textbf{Rule Thresholds (T0)}} 
+ & CPU Utilization & $85.0\%$ & Contention/runaway process threshold \\
+ & Disk Utilization & $90.0\%$ & Partition capacity exhaustion threshold \\
+ & HTTP Latency ($p_{95}$) & $1.0\text{ s}$ & Prometheus 95th percentile latency threshold \\
+ & HTTP 5xx Error Ratio & $0.05$ ($5.0\%$) & Permissible service error budget limit \\ \midrule
+\multirow{4}{*}{\textbf{LLM Engine (T1)}}
+ & Base Model & \texttt{mistral:latest} & 7B parameter instruction-tuned model \\
+ & Context Window (\texttt{num\_ctx}) & $4096\text{ tokens}$ & Fitted for 6 GB GPU memory footprint \\
+ & Max Output (\texttt{num\_predict}) & $512\text{--}1024\text{ tokens}$ & Bounded explanation/diagnosis output \\
+ & Generation Temperature & $0.1$ & Low-entropy deterministic decoding \\ \midrule
+\multirow{2}{*}{\textbf{Escalation Engine (T2/T3)}}
+ & Cloud LLM Fallback (T2) & \texttt{llama-3.1-8b-instant} & Groq OpenAI-compatible API \\
+ & Human Review (T3) & Manual Plan & Low-confidence/unresolved fallback \\ \midrule
+\multirow{4}{*}{\textbf{Timeouts \& Retries}}
+ & SSH Command Timeout & $12\text{ s}$ & Remote diagnostic execution cap \\
+ & Ollama Request Timeout & $120\text{ s}$ & Local LLM inference timeout \\
+ & Health Check Timeout & $8\text{ s}$ & Endpoint HTTP probe timeout \\
+ & Verification Retries & $6\text{ attempts @ }5\text{ s}$ & Post-action service stabilization window \\ \midrule
+\multirow{3}{*}{\textbf{Workload Generator}}
+ & Baseline Load & $15\text{ users}$ & Concurrent synthetic shoppers \\
+ & Ramp Rate & $2\text{ users/s}$ & Progressive traffic introduction \\
+ & Load Scaling Sweep & $5, 15, 30\text{ users}$ & Performance scaling trend levels \\ \midrule
+\multirow{2}{*}{\textbf{Test Suite}}
+ & Evaluated Fault Cases & $9\text{ scenarios}$ & Stop (4), Escalate (1), Flag (3), Control (1) \\
+ & Repetitions & $3\text{ runs / case}$ & Statistical mean and variance estimation \\ \bottomrule
+\end{tabular}
+\end{table}

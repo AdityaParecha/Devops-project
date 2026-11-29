@@ -1,0 +1,42 @@
+[
+  {
+    "case": "backend_stopped",
+    "mode": "tiered",
+    "context": "compact",
+    "expect": "restart_backend",
+    "started_at": "2026-11-24T10:26:25.931025+00:00",
+    "inject_ok": true,
+    "detect_seconds": 43.8,
+    "model": "mistral:latest (Tier 0 rules + T1 explanation)",
+    "tier_used": "T0",
+    "llm_prompt_tokens": 99,
+    "llm_output_tokens": 30,
+    "llm_latency_seconds": 2.381,
+    "llm_summary": "Incident Summary: The demo application container has exited, affecting the demo application service. The incident results in the demo application being unavailable.",
+    "proposed_actions": [
+      "restart_backend"
+    ],
+    "findings": [
+      "Backend: Demo application container is not running"
+    ],
+    "explanation_correct": true,
+    "false_action": false,
+    "correct_diagnosis": true,
+    "fix_seconds": 13.1,
+    "agent_status": "RECOVERED",
+    "verify_attempts": 1,
+    "execution": {
+      "executed": "True",
+      "action_id": "restart_backend",
+      "host": "Backend",
+      "description": "Restart demo application container on Backend",
+      "command": "docker restart devops-demo-app",
+      "exit_code": "0",
+      "output": "devops-demo-app",
+      "error": "",
+      "success": "True"
+    },
+    "shop_healthy_after": true,
+    "recovered": true
+  }
+]

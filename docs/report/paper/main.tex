@@ -1,0 +1,375 @@
+\documentclass[12pt,onecolumn,draftclsnofoot]{IEEEtran}
+\usepackage[a4paper,margin=1in]{geometry}
+\usepackage{times,graphicx,amsmath,booktabs,cite,url,float}
+\usepackage[ruled,linesnumbered]{algorithm2e}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds}
+% Marks places that need the final experiment numbers. Remove before submission.
+\newcommand{\RES}[1]{\textbf{[#1]}}
+
+\begin{document}
+\title{A Tiered, Human-Approved Self-Healing Agent Combining Rules and a Local LLM for a Three-Tier Cloud Application}
+\author{Group XX: Name1 (Roll No.), Name2 (Roll No.), Name3 (Roll No.), Naveen Singh/Kiran Khatter\\
+School of Engineering \& Technology, BML Munjal University}
+\maketitle
+
+\begin{abstract}
+Operating even a small cloud application requires engineers to watch metrics and logs from several machines and to react quickly when a service fails. Large language models (LLMs) promise to automate this diagnosis, but they can describe incidents that did not happen, they need long prompts, and letting them run shell commands on servers is unsafe. This paper presents a tiered, human-approved self-healing agent for a three-tier web shop deployed on three AWS EC2 servers. Evidence from Zabbix, Loki, Prometheus and fixed SSH diagnostics is first evaluated by deterministic rules (Tier~0). A locally hosted Mistral-7B model (Tier~1) explains confirmed incidents or diagnoses unexplained ones from a compact incident brief, an optional cloud model is reserved for Tier~2, and a human reviews every action (Tier~3). Remediation is restricted to a fixed allowlist of thirteen commands, and every action is verified end to end. We evaluate the agent on thirteen real fault scenarios, from stopped containers to database lock contention and a network partition, under synthetic user load, with three repetitions per scenario, and compare a rules-only baseline, an LLM-only agent and the tiered agent. The tiered agent selected the correct response in 37 of 39 runs (94.9\%), restored service in 28 of 30 fixable runs with a mean time to diagnosis of 30.6~s and a mean fix-and-verify time of 4.2~s, and proposed no unsafe action. The LLM-only agent selected the correct response in only 76.9\% of runs, took 74.0~s per diagnosis, and returned invalid structured output in 29 of 39 runs. The compact brief reduced prompt size by 34\% and LLM latency by 19\% with no loss of accuracy. The results show that a small local LLM is useful as an explainer but should not be the decision maker.
+\end{abstract}
+
+\begin{IEEEkeywords}
+AIOps, incident management, large language models, observability, self-healing systems
+\end{IEEEkeywords}
+
+\noindent\textbf{Overleaf Project Link:} \url{https://www.overleaf.com/project/XXXXXXXX}\\
+\noindent\textbf{Code:} \url{https://github.com/AdityaParecha/Devops-project}
+
+\section{Introduction}
+Modern web applications are rarely a single program. Even a small online shop is usually split into a web server, an application server and a database, each running on its own machine or container. When one of these parts fails, the whole service can become slow or unavailable, and the cost of that downtime grows with every minute it lasts~\cite{beyer2016sre}. Site reliability engineering therefore relies on continuous monitoring and on fast, repeatable incident response. The idea of systems that monitor and repair themselves is not new; it was described as autonomic computing more than twenty years ago~\cite{kephart2003vision}. What has changed is the arrival of large language models, which can read logs and metrics written for humans and produce explanations in plain language~\cite{dang2019aiops,notaro2021survey}.
+
+The practical difficulty is that monitoring produces too much information and too little understanding. A typical stack of Zabbix for host metrics, Loki for logs and Prometheus for application metrics gives an operator dozens of graphs and thousands of log lines. During an incident the operator must find the one signal that matters, decide what caused it, choose a safe fix and confirm that the fix worked. For a student team or a small company without a dedicated on-call engineer, this loop is slow and error-prone. Automating it is attractive, but an automated agent that makes the wrong decision can turn a small outage into a large one.
+
+Recent work has shown that LLMs can recommend root causes and mitigation steps for cloud incidents~\cite{ahmed2023recommending,chen2024rcacopilot,zhang2024incontext}, and agent frameworks let models call tools in a loop~\cite{yao2023react,wang2024rcagent}. However, three gaps remain. First, most of these systems rely on very large hosted models and on incident data from large companies, which small teams cannot use for cost and privacy reasons. Second, LLMs hallucinate~\cite{ji2023hallucination}: they can state causes that are not supported by the evidence, and log text can even contain instructions that manipulate the model~\cite{greshake2023injection}. Third, long and noisy prompts make models slower and less accurate~\cite{liu2024lost}, yet raw monitoring data is exactly that. Few studies measure, on a real deployment with injected faults, whether a small local model actually improves diagnosis over simple rules, or how much the way evidence is presented to the model matters.
+
+This paper addresses these gaps with two research questions:
+\begin{itemize}
+\item \textbf{RQ1:} Does a tiered agent that combines deterministic rules with a local LLM diagnose and repair faults more accurately than a rules-only agent and an LLM-only agent on a real three-tier deployment?
+\item \textbf{RQ2:} Does a compact incident brief, instead of raw monitoring evidence, reduce the LLM's prompt size and latency without reducing explanation quality?
+\end{itemize}
+
+The contributions of this paper are:
+\begin{itemize}
+\item A tiered agent architecture in which rules decide, a local LLM explains, and a human approves, with remediation limited to a fixed allowlist and confirmed by end-to-end verification.
+\item A compact incident-brief builder that turns metrics, SSH diagnostics and logs into a short summary by collapsing repeated log lines into counted templates.
+\item A reproducible fault-injection test bed of thirteen scenarios on real AWS servers under synthetic user load, covering availability, configuration, resource, database, network and monitoring failures.
+\item An experimental comparison of rules-only, LLM-only and tiered agents with three repetitions per scenario, plus a context ablation.
+\end{itemize}
+
+The rest of the paper is organised as follows. Section~II reviews related work, Section~III gives background and the formal problem, Section~IV describes the method, Section~V the experimental setup, Section~VI the results, Section~VII discusses them, and Section~VIII concludes.
+
+\section{Related Work}
+\subsection{AIOps and failure management}
+AIOps applies machine learning to operational data such as metrics, logs and traces. Dang et al.~\cite{dang2019aiops} describe the industrial challenges of AIOps, including noisy data and the need for human trust. Notaro et al.~\cite{notaro2021survey} survey failure-management methods and divide them into failure prevention, detection, root-cause analysis and remediation, observing that remediation is the least studied stage. Soldani and Brogi~\cite{soldani2022anomaly} review anomaly detection and root-cause analysis for microservice applications and note that most methods are evaluated on simulated data or benchmarks rather than live deployments. Our work focuses on the remediation stage that these surveys identify as under-explored, and evaluates it on a live deployment.
+
+\subsection{Log analysis}
+Logs are the richest but noisiest source of evidence. DeepLog~\cite{du2017deeplog} models normal log sequences with an LSTM and flags deviations, and Drain~\cite{he2017drain} parses raw log lines into templates by replacing variable parts with wildcards. Template extraction is the basis of our incident brief: instead of training a model, we collapse lines that differ only in numbers or identifiers and report each template once with a count, which keeps the evidence short enough for a small model.
+
+\subsection{LLMs for incident management}
+Ahmed et al.~\cite{ahmed2023recommending} fine-tuned GPT-family models on tens of thousands of Microsoft incidents to recommend root causes and mitigations, and found that the models help engineers but still make plausible-sounding mistakes. RCACopilot~\cite{chen2024rcacopilot} first runs predefined diagnostic handlers to collect evidence and then asks an LLM to predict the root-cause category, an approach close to ours in that evidence collection is not left to the model. Zhang et al.~\cite{zhang2024incontext} show that in-context examples improve GPT-4 root causing without fine-tuning, and Xpert~\cite{jiang2024xpert} generates monitoring queries from incident descriptions. All of these rely on large hosted models and on proprietary incident data.
+
+\subsection{Tool-using agents and safety}
+ReAct~\cite{yao2023react} interleaves reasoning steps with tool calls, and RCAgent~\cite{wang2024rcagent} applies this pattern to cloud root-cause analysis with a locally deployed model to avoid sending data to external services. Giving a model the ability to act raises safety questions. LLMs produce unsupported statements~\cite{ji2023hallucination}, and text inside the data they read can contain injected instructions~\cite{greshake2023injection}; in an operations setting, a log line could try to make the agent run a harmful command. Production orchestrators such as Kubernetes restart failed containers automatically but only through fixed, declarative policies~\cite{burns2016borg}. We adopt the same principle: the model can only choose among fixed, reviewed actions.
+
+\subsection{Context length and evaluation}
+Liu et al.~\cite{liu2024lost} show that models use information in the middle of long contexts poorly, and LLMLingua~\cite{jiang2023llmlingua} compresses prompts to reduce cost while keeping accuracy. These results motivate our compact brief. For evaluation, chaos engineering~\cite{basiri2016chaos} promotes injecting real faults into running systems, which we follow instead of replaying recorded incidents.
+
+Table~\ref{tab:related} compares the most relevant studies. It can be observed that no prior work in the table combines a small local model, a live multi-server deployment, fault injection under user load and a measured comparison with a rules-only baseline. That combination is the gap this paper addresses.
+
+\begin{table}[H]
+\centering
+\caption{Comparison of key related work}
+\label{tab:related}
+\footnotesize
+\begin{tabular}{p{2.1cm}p{2.8cm}p{2.4cm}p{2.6cm}p{3.6cm}}
+\toprule
+Work & Method & Data / setting & Metric & Limitation for our setting \\
+\midrule
+DeepLog~\cite{du2017deeplog} & LSTM over log keys & Public log datasets & Precision, recall & Detection only; no remediation \\
+Drain~\cite{he2017drain} & Fixed-depth parse tree & Public log datasets & Parsing accuracy & Parsing only \\
+Ahmed et al.~\cite{ahmed2023recommending} & Fine-tuned GPT models & Large proprietary incident set & Lexical and semantic similarity, human rating & Needs large models and private data \\
+RCACopilot~\cite{chen2024rcacopilot} & Diagnostic handlers + LLM & Production incidents & Root-cause accuracy & Hosted model; no automatic fix \\
+Zhang et al.~\cite{zhang2024incontext} & In-context learning, GPT-4 & Production incidents & Similarity to ground truth & Hosted model; analysis only \\
+RCAgent~\cite{wang2024rcagent} & Tool-augmented local LLM agent & Real cloud data & Root-cause accuracy & Analysis focus; no end-to-end repair test \\
+\textbf{This work} & Rules + local LLM + human approval & Live 3-server AWS deployment, 13 injected faults & Action accuracy, recovery rate, detection time, explanation accuracy, tokens & Small scale; single application \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Background and Problem Formulation}
+\subsection{Key concepts}
+\textit{Observability sources.} Zabbix agents report host metrics such as CPU, memory and disk usage. Grafana Alloy ships system journal and web-server logs to Loki, a log store queried by labels. Prometheus scrapes the application's own counters and histograms, from which request rate, error ratio and percentile latency are computed. \textit{SSH diagnostics} are fixed read-only commands, for example checking a container's state, that the agent runs on each server.
+
+\textit{Local LLM.} Mistral-7B~\cite{jiang2023mistral} is a 7-billion-parameter open model that runs on a laptop GPU through Ollama. Its context window ($n_{ctx}$) limits how much evidence can be given at once.
+
+\textit{Tiers.} We use four tiers: T0 deterministic rules, T1 local LLM, T2 optional cloud LLM, and T3 human review. Table~\ref{tab:notation} lists the notation used in the rest of the paper.
+
+\begin{table}[H]
+\centering
+\caption{Notation}
+\label{tab:notation}
+\begin{tabular}{ll}
+\toprule
+Symbol & Meaning \\
+\midrule
+$H=\{h_f,h_b,h_d\}$ & Frontend, backend and database servers \\
+$E_t$ & Evidence collected at time $t$ (metrics, logs, diagnostics) \\
+$\mathcal{A}$ & Fixed allowlist of remediation actions \\
+$f$ & Injected fault; $a^*(f)$ its correct response \\
+$\hat{a}$ & Action proposed by the agent \\
+$B(E_t)$ & Compact incident brief built from $E_t$ \\
+$T_{det}, T_{fix}$ & Detection time and fix time (seconds) \\
+$n_{ctx}$ & LLM context window in tokens \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Problem statement}
+\textit{Input:} evidence $E_t$ gathered from the three servers and the monitoring stack at time $t$, while a fault $f$ may be present. \textit{Output:} a diagnosis (findings with affected hosts), a plain-language explanation, and either an action $\hat{a}\in\mathcal{A}$ awaiting approval or an escalation to a human. The agent is correct if $\hat{a}=a^*(f)$, where $a^*(f)$ is a specific action for fixable faults and ``no action'' for a healthy system or for faults that no allowlisted action can safely repair.
+
+\textit{Assumptions:} one fault is injected at a time; the laptop running the agent can reach every server over a private network; the application and its containers have fixed, known names. \textit{Constraints:} no model-generated command is ever executed; every action requires explicit approval; the LLM must fit in 6~GB of GPU memory. \textit{Out of scope:} multiple simultaneous faults, security attacks, automatic code or configuration changes, and large clusters.
+
+\section{Proposed Methodology}
+\subsection{Architecture}
+Fig.~\ref{fig:arch} shows the system. Three Ubuntu servers on AWS host the shop: nginx on the frontend proxies requests to a FastAPI application in a rootless Podman container on the backend, which stores data in PostgreSQL in a container on the database server. Each server runs a Zabbix agent and Grafana Alloy. A laptop runs the monitoring stack (Zabbix, Loki, Grafana, Prometheus), the Ollama model server and the agent. All machines are joined by a Tailscale WireGuard mesh, so no monitoring or application port is exposed to the internet.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[font=\footnotesize, box/.style={draw, rounded corners=2pt, align=center, minimum width=3.2cm, minimum height=1.2cm}, arr/.style={-Latex, thick}]
+\node[box] (fe) {Frontend server\\nginx};
+\node[box, right=0.8cm of fe] (be) {Backend server\\FastAPI shop (Podman)};
+\node[box, right=0.8cm of be] (db) {Database server\\PostgreSQL (Podman)};
+\draw[arr] (fe) -- node[above]{\scriptsize HTTP} (be);
+\draw[arr] (be) -- node[above]{\scriptsize SQL} (db);
+\begin{scope}[on background layer]
+\node[draw, dashed, fit=(fe)(be)(db), inner sep=8pt, label={[anchor=north west, font=\scriptsize]north west:AWS EC2, ap-south-1 (each: Zabbix agent + Alloy)}] (aws) {};
+\end{scope}
+\node[box, below=1.6cm of fe] (mon) {Monitoring\\Zabbix, Loki, Prometheus};
+\node[box, below=1.6cm of be] (agent) {Agent\\observe, rules, plan,\\execute, verify};
+\node[box, below=1.6cm of db] (llm) {Ollama\\Mistral-7B};
+\node[box, below=0.7cm of agent] (human) {Operator\\(approves actions)};
+\begin{scope}[on background layer]
+\node[draw, dashed, fit=(mon)(agent)(llm)(human), inner sep=8pt, label={[anchor=south west, font=\scriptsize]south west:Laptop}] (lap) {};
+\end{scope}
+\draw[arr] (aws.south -| mon.north) -- node[left]{\scriptsize metrics, logs} (mon.north);
+\draw[arr] (mon) -- (agent);
+\draw[arr, <->] (agent) -- (llm);
+\draw[arr, <->] (agent.north) -- node[right]{\scriptsize SSH (fixed commands)} (aws.south -| agent.north);
+\draw[arr, <->] (agent) -- (human);
+\end{tikzpicture}
+\caption{System architecture. All traffic between the laptop and the servers travels over a private Tailscale network.}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Workflow}
+Fig.~\ref{fig:workflow} shows one investigation from evidence to verified recovery. The Observer collects evidence $E_t$: the Zabbix overview, the last 30 minutes of Loki logs per host, Prometheus request metrics over a two-minute window, and the output of fixed SSH diagnostics. The rules engine (T0) checks this evidence. If a rule fires, the LLM is only asked to explain the finding in plain language. If no rule fires, the LLM diagnoses the brief itself; a finding is accepted only if its confidence is at least 0.5, otherwise the case goes to the cloud tier when configured or to a human. Independently of the model's output, the deterministic planner proposes an action only when the evidence proves a specific condition. After approval the executor runs the allowlisted command, and the verifier re-checks the condition and the shop's health up to six times, five seconds apart.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[font=\footnotesize, node distance=0.45cm, s/.style={draw, rounded corners=2pt, align=center, minimum width=2.4cm, minimum height=0.8cm}, d/.style={draw, diamond, aspect=2.4, align=center, inner sep=1pt}, arr/.style={-Latex, thick}]
+\node[s] (obs) {Collect evidence $E_t$};
+\node[s, right=of obs] (brief) {Build brief $B(E_t)$};
+\node[d, right=of brief] (t0) {T0 rule\\fires?};
+\node[s, above right=0.2cm and 0.6cm of t0] (exp) {T1: explain\\finding};
+\node[s, below right=0.2cm and 0.6cm of t0] (diag) {T1: diagnose;\\T2 / T3 if unsure};
+\node[s, right=2.6cm of t0] (plan) {Planner: action\\from allowlist?};
+\node[s, below=1.4cm of plan] (appr) {Human approval};
+\node[s, left=of appr] (exe) {Execute action};
+\node[s, left=of exe] (ver) {Verify (6 $\times$ 5 s)};
+\node[s, left=of ver] (out) {Recovered /\\escalated};
+\draw[arr] (obs) -- (brief);
+\draw[arr] (brief) -- (t0);
+\draw[arr] (t0) |- node[near start, left]{\scriptsize yes} (exp);
+\draw[arr] (t0) |- node[near start, left]{\scriptsize no} (diag);
+\draw[arr] (exp) -| (plan);
+\draw[arr] (diag) -| (plan);
+\draw[arr] (plan) -- (appr);
+\draw[arr] (appr) -- (exe);
+\draw[arr] (exe) -- (ver);
+\draw[arr] (ver) -- (out);
+\end{tikzpicture}
+\caption{Workflow of one investigation. The LLM never selects or runs a command; the planner proposes actions only from proven conditions.}
+\label{fig:workflow}
+\end{figure}
+
+\subsection{Compact incident brief}
+Raw evidence for three servers is several thousand tokens of command output and log lines. The brief $B(E_t)$ keeps only (i) Zabbix problems and host summaries, (ii) the shop's request rate, 5xx ratio and 50th/95th-percentile latency, (iii) for each host the short state outputs of its diagnostics, the top five processes, and (iv) error-like log lines reduced to templates. A log line is kept only if it matches an error vocabulary (for example \textit{error, fail, timeout, refused, denied}); its variable parts are replaced by \texttt{\#}, and identical templates are merged and reported as ``$c\times$ example''. With $L$ the set of log lines and $\tau(\ell)$ the template of line $\ell$, the count of template $k$ is
+\begin{equation}
+c_k=\left|\{\ell\in L:\ \tau(\ell)=k\}\right|,
+\end{equation}
+and only the eight most frequent templates per host are kept. The size reduction is measured as
+\begin{equation}
+\rho = 1-\frac{|B(E_t)|_{tok}}{|E_t|_{tok}},
+\end{equation}
+where $|\cdot|_{tok}$ is the number of prompt tokens reported by the model server. We chose template counting over learned compression~\cite{jiang2023llmlingua} because it is deterministic, costs no extra model call and keeps exact error strings, which matter for diagnosis.
+
+\subsection{Rules and remediation catalogue}
+The T0 rules use the thresholds in Table~\ref{tab:params}: CPU above 85\%, root disk above 90\%, p95 latency above 1~s and a 5xx ratio above 5\%, plus state checks for nginx and both containers. The extended catalogue adds checks for stopped monitoring agents, runaway processes (processes owned by the login user, outside any container, using more than 60\% CPU or 30\% memory), large temporary files, database sessions active for more than 20~s, and an unreachable database port while the database itself is running. Each check is paired with one allowlisted action and one verification command. Faults that no fixed action can safely repair, such as a corrupted configuration or a network partition, are deliberately left to the human tier.
+
+\subsection{Decision algorithm}
+Algorithm~\ref{alg:agent} summarises the tiered decision. A rule-confirmed finding always takes precedence over the model, and a stopped service suppresses all other actions, so the root cause is fixed first; for example, when the database is down, the agent restarts only the database and not the application that failed because of it.
+
+\begin{algorithm}[H]
+\caption{Tiered investigation and remediation}
+\label{alg:agent}
+\KwIn{evidence $E_t$, allowlist $\mathcal{A}$, mode $\in\{\text{rules},\text{llm},\text{tiered}\}$}
+\KwOut{findings $F$, explanation $x$, proposed action $\hat{a}$ or escalation}
+$F_0 \leftarrow \textsc{Rules}(E_t)$; $B \leftarrow \textsc{Brief}(E_t)$\;
+\uIf{mode = rules}{$F \leftarrow F_0$; $x \leftarrow$ template text}
+\uElseIf{mode = llm}{$(F, x) \leftarrow \textsc{LLM}(B)$}
+\Else{
+  \uIf{$F_0 \neq \emptyset$}{$F \leftarrow F_0$; $x \leftarrow \textsc{LLMExplain}(F_0, B)$}
+  \Else{$(F, x) \leftarrow \textsc{LLM}(B)$; keep $f\in F$ with confidence $\geq 0.5$\;
+        \If{$F=\emptyset$ and cloud key set}{$(F, x) \leftarrow \textsc{CloudLLM}(B)$}}
+}
+$S \leftarrow$ services proven stopped in $E_t$ (database first)\;
+\uIf{$S \neq \emptyset$}{$\hat{a} \leftarrow$ restart of root-cause service in $S$}
+\uElseIf{a catalogue condition with action $a\in\mathcal{A}$ holds}{$\hat{a} \leftarrow a$}
+\Else{$\hat{a} \leftarrow$ none; create manual-review plans from $F$}
+\If{$\hat{a}\neq$ none and operator approves}{execute $\hat{a}$; repeat verification up to 6 times every 5 s}
+\Return{$F, x, \hat{a}$}
+\end{algorithm}
+
+\subsection{Design choices}
+Rules decide and the model explains because the rules are cheap, fast and auditable, whereas a 7B model can produce fluent but wrong causes~\cite{ji2023hallucination}. A local model was chosen over a hosted one to keep server data on the operator's machine and avoid per-request cost. A fixed allowlist, rather than letting the model write commands, removes the risk of prompt injection through logs~\cite{greshake2023injection}. Human approval keeps an operator responsible for every change, which suits an early-stage system. Verification with retries is needed because services take several seconds to become healthy after a restart, and a single check would report false failures.
+
+\section{Experimental Setup}
+\subsection{Test environment}
+The application is a FastAPI shop with product, order and statistics endpoints and a Prometheus metrics endpoint, backed by PostgreSQL~16. It runs on three AWS EC2 \texttt{t3.micro} instances (2 vCPU, 1~GB RAM, 1~GB swap) in the Mumbai region with Ubuntu 26.04, Podman~5.7 for containers and nginx~1.28. The laptop has an Intel i5-13450HX CPU, 24~GB RAM and an RTX~3050 GPU with 6~GB memory, and runs Docker Desktop with Zabbix~7.0, Loki~3.7, Grafana~11.6 and Prometheus~3.5, and Ollama~0.40 with \texttt{mistral:latest}. The agent and test harness are written in Python~3.12 with FastAPI, Paramiko and Requests. Synthetic users are generated with Locust~2.47: each simulated shopper waits 1--5~s between actions and browses products, recent orders and statistics, or places an order, in a 10:4:2:1 ratio. All fault experiments run with 15 concurrent users.
+
+\subsection{Fault scenarios}
+Thirteen scenarios were injected over SSH and fully reverted after each run (Table~\ref{tab:faults}). They cover availability (2--5), configuration (6), resources (7--9), database (10), network (11, 13) and monitoring (12). Scenario 1 is a healthy control.
+
+\begin{table}[H]
+\centering
+\caption{Fault scenarios and the correct agent response}
+\label{tab:faults}
+\footnotesize
+\begin{tabular}{rllp{5.4cm}}
+\toprule
+\# & Scenario & Injection & Correct response \\
+\midrule
+1 & healthy\_control & none & no action \\
+2 & backend\_stopped & stop app container & restart backend \\
+3 & backend\_killed & kill app container & restart backend \\
+4 & database\_stopped & stop database container & restart database only \\
+5 & nginx\_stopped & stop nginx & restart nginx \\
+6 & nginx\_broken\_config & corrupt config, stop nginx & attempt restart, report not recovered \\
+7 & backend\_cpu\_hog & two busy-loop processes & kill runaway processes \\
+8 & backend\_memory\_hog & process holding 550~MB & kill runaway process \\
+9 & backend\_disk\_full & fill 95\% of free disk & delete large temporary files \\
+10 & db\_lock\_contention & exclusive lock on products table & terminate long sessions \\
+11 & backend\_db\_partition & firewall blocks port 5432 & flag network fault, no action \\
+12 & backend\_monitoring\_down & stop Zabbix agent and Alloy & restart monitoring agents \\
+13 & database\_slow\_network & 400~ms network delay & flag latency, no action \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Compared methods}
+\textit{Rules-only (baseline):} T0 rules and the planner, without any model call. \textit{LLM-only:} the model's findings replace the rule findings, while actions still come from the deterministic planner for safety. \textit{Tiered:} the proposed method. \textit{Tiered with raw context (ablation):} the tiered agent given the full evidence instead of the brief, on four scenarios.
+
+\subsection{Metrics}
+\textit{Correct-action rate}: share of runs with $\hat{a}=a^*(f)$, because a wrong action can harm the service. \textit{Recovery rate}: share of fixable runs where the agent's own verification passed and the shop reported a healthy database through the frontend, because selecting the right action is not enough if it does not work. \textit{Detection time} $T_{det}$: seconds from the start of an investigation to a diagnosis, the main cost of using a model. \textit{Fix time} $T_{fix}$: seconds from approval to verified recovery. \textit{Explanation accuracy}: share of runs whose explanation names the faulty component, which measures whether the text shown to the operator is trustworthy. \textit{Prompt tokens} and \textit{LLM latency}, for RQ2. Each value is reported as mean $\pm$ standard deviation over three runs:
+\begin{equation}
+\bar{m}=\frac{1}{n}\sum_{i=1}^{n} m_i,\qquad s=\sqrt{\frac{1}{n-1}\sum_{i=1}^{n}(m_i-\bar{m})^2},\quad n=3.
+\end{equation}
+
+\begin{table}[H]
+\centering
+\caption{Parameters used in all experiments}
+\label{tab:params}
+\footnotesize
+\begin{tabular}{lll}
+\toprule
+Parameter & Value & Reason \\
+\midrule
+CPU / disk thresholds & 85\% / 90\% & sustained saturation, near-full disk \\
+p95 latency / 5xx thresholds & 1.0 s / 5\% & clear user-visible degradation \\
+Runaway process & $>$60\% CPU or $>$30\% memory & ignores normal background processes \\
+Long database session & $>$20 s & shop queries normally finish in milliseconds \\
+LLM model, temperature & Mistral-7B (Ollama), 0.1 & local, near-deterministic output \\
+$n_{ctx}$ / max output tokens & 4096 / 512--1024 & fits 6 GB GPU memory \\
+T1 confidence to accept & 0.5 & below this, escalate \\
+Cloud tier (T2) & not configured & no API key; skipped in all runs \\
+SSH timeout / verification & 12 s / 6 tries $\times$ 5 s & services need time to start \\
+Fault settle time & 5--60 s & lets metrics show the fault \\
+Users / think time & 15 / 1--5 s & realistic, below server capacity \\
+Repetitions & 3 per scenario per method & mean $\pm$ std \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Results and Analysis}
+All numbers below come from 129 recorded runs (39 per method plus 12 for the ablation) on the real servers on 24 November 2026; raw JSON and CSV files for every run are in the project repository. Two fields were re-scored from the raw records before analysis: an action counts as \emph{false} if it differs from the expected action, and recovery is only counted for the 10 scenarios that have a fix (30 runs per method).
+
+\input{tables/main_results}
+
+\subsection{RQ1: Diagnosis and recovery}
+Table~\ref{tab:main} compares the three methods. The tiered agent had the highest correct-response rate (94.9 $\pm$ 4.4\%), followed by rules-only (92.3 $\pm$ 0.0\%) and LLM-only (76.9 $\pm$ 0.0\%). It also had the highest recovery rate on fixable runs (93.3 $\pm$ 5.8\% against 90.0\% for both baselines). The gap between tiered and rules-only is a single run of the memory-hog scenario and is within one standard deviation, so the two methods should be read as equal in action accuracy. This is expected, since in both methods the action is chosen by the same deterministic rules and planner. No method proposed a wrong or unsafe action in any run, because the planner can only offer allowlisted actions that match a rule finding.
+
+The LLM-only agent lost accuracy only on scenarios that need a \emph{finding} rather than an action. For the network partition (11) and slow network (13) the correct response is to flag the fault, and the LLM-only agent produced no finding in any of these six runs. In 29 of its 39 runs Mistral's response could not be parsed as JSON: the model wrote long answers that reached the 1024-token output limit and were cut off mid-object. When this happened the planner still offered the correct restart for stopped services, because it checks container and service state directly, which is why LLM-only still recovered 90\% of fixable runs.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\linewidth]{figures/accuracy_by_mode}
+\caption{Diagnosis, recovery and explanation accuracy per method (mean $\pm$ SD over three repeats).}
+\label{fig:acc}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\linewidth]{figures/detect_time_per_case}
+\caption{Time to diagnosis per fault scenario and method (mean $\pm$ SD, $n=3$).}
+\label{fig:detect}
+\end{figure}
+
+Fig.~\ref{fig:detect} shows the time to diagnosis per scenario. Most of this time (about 25~s) is evidence collection over SSH and from the monitoring tools, which is the same for every method. Rules-only was fastest (28.9 $\pm$ 5.9~s). The tiered agent added only 1.7~s on average, because its explanation call uses a prompt of about 100--150 tokens and finishes in about 2~s. The exception is the healthy control, where no rule fires and Mistral is asked for a full diagnosis (about 2{,}050 prompt tokens and 54~s), which explains the large standard deviation of the tiered method. LLM-only was the slowest at 74.0 $\pm$ 15.0~s, $2.4\times$ the tiered agent. Once approved, every fix was applied and verified in 3.6--4.9~s.
+
+\input{tables/per_case}
+
+Table~\ref{tab:percase} gives the per-scenario results. In \texttt{database\_stopped} all methods restarted only the database and did not restart the backend, so the cascade rule worked in every run. In \texttt{nginx\_broken\_config} the agent tried the restart, the verifier found nginx still down, and the incident was reported as not recovered, which is the honest and correct outcome. In \texttt{backend\_db\_partition} and \texttt{database\_slow\_network} the rules-based methods flagged a network fault on the Backend and offered no action, so no service was restarted for a fault that a restart cannot fix. The only scenario that failed for all methods was \texttt{backend\_memory\_hog}, discussed in Section~\ref{sec:disc}.
+
+\subsection{Explanation quality}
+An explanation was counted as correct if it named the faulty component (keyword match). The tiered agent's explanations were correct in 92.3 $\pm$ 7.7\% of runs and the rules-only summaries in 87.2 $\pm$ 4.4\%. The LLM-only agent scored 0\%: in 29 runs the output was invalid, and in the remaining 10 runs the summary was generic or named the wrong component. In the healthy control, both rules-based methods reported ``high latency on Backend'' in some runs, even though nothing was injected. Prometheus computes p95 latency over a 5-minute window, so it still included the slow responses from the \texttt{database\_slow\_network} run just before it. This was a false alarm in the text only: no action was proposed. In earlier pilot runs the LLM-only agent reported ``high CPU'' and ``AppArmor denials'' that were not present; in the final runs it produced no valid finding often enough that such hallucinations could not be counted reliably.
+
+\subsection{RQ2: Context ablation}
+\input{tables/ablation}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\linewidth]{figures/ablation_context}
+\caption{Prompt size and LLM latency with the compact brief and with raw evidence (tiered mode, 12 runs each).}
+\label{fig:abl}
+\end{figure}
+
+Table~\ref{tab:ablation} and Fig.~\ref{fig:abl} compare the compact brief with raw evidence on four scenarios. The brief reduced the prompt from 187 $\pm$ 30 to 123 $\pm$ 21 tokens ($\rho = 1-123/187 = 34\%$) and the LLM latency from 2.86 $\pm$ 0.61~s to 2.33 $\pm$ 0.57~s (19\%), and the time to diagnosis from 30.2 to 26.6~s. Accuracy was 100\% for both in diagnosis, recovery and explanation. The saving is smaller than one might expect because in tiered mode the model only receives the evidence linked to the rule findings, which is already short in both settings. The benefit of the brief is therefore efficiency, not accuracy, at this scale.
+
+\subsection{Load behaviour}
+\input{tables/load_trend}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\linewidth]{figures/load_trend}
+\caption{Client and server latency and throughput at 5, 15 and 30 concurrent users (healthy system).}
+\label{fig:load}
+\end{figure}
+
+Table~\ref{tab:load} and Fig.~\ref{fig:load} show the shop with no fault. Throughput grew linearly with users (1.6, 4.7 and 9.6 requests/s) with no errors. Server-side p95 latency stayed between 44 and 47~ms at all three levels, so the servers were far from saturation. Client-side latency (median 110--140~ms, p95 280--440~ms) is dominated by the network path from the laptop in India to the Mumbai region over Tailscale, not by the servers. The 15-user load used in all fault experiments is therefore realistic and well below capacity, so the faults, not the load, caused the observed incidents.
+
+\subsection{Ablation summary}
+Removing the LLM (rules-only) left action accuracy and recovery unchanged and reduced explanation accuracy slightly, from 92.3\% to 87.2\%, while saving about 2~s per diagnosis. Removing the rules (LLM-only) reduced the correct-response rate by 18 points, removed every network-fault finding, made diagnosis $2.4\times$ slower and used $8.6\times$ more prompt tokens per run (2{,}051 against 239). Replacing the brief with raw context left accuracy unchanged and increased prompt size by 52\% and latency by 23\%.
+
+\section{Discussion}
+\label{sec:disc}
+\textit{Where the value comes from.} The results show that the safety and accuracy of the agent come from the deterministic rules, the allowlist and the verifier. The local model adds value as a readable explainer that is cheap when it is given a short, focused prompt, but it is not reliable enough to make decisions. A 7B model asked for a full structured diagnosis wrote long, truncated output in three of four runs. This matches the concern in the literature that LLM output must be checked before it is used~\cite{ji2023hallucination}, and supports keeping the model out of the action path.
+
+\textit{The memory-hog miss.} The memory-hog scenario was the only real failure, and it was missed in 8 of 9 runs across all methods. The injected process allocates about 550~MB on a server with 1~GB of RAM and 1~GB of swap. After the 30-second settle time the kernel had moved much of that memory to swap, so the resident memory of the process was often below the 30\% threshold when the diagnostic ran. In two runs the CPU rule fired instead, which is the right host but not a runaway-process finding. The fix is to measure memory including swap (for example from \texttt{/proc/<pid>/status}) or to trigger on swap pressure; this was not changed during the experiments so that all methods were compared on the same code.
+
+\textit{Limitations.} The study uses one small application on three free-tier servers, one fault at a time, 39 runs per method and a single 7B model. The cloud tier (T2) was not evaluated because no API key was configured. Human approval was given automatically by the test harness, so operator response time is not included. The LLM output limit of 1024 tokens contributed to the invalid JSON in LLM-only mode; a larger limit or a JSON grammar could improve that mode, at the cost of even longer latency.
+
+\textit{Threats to validity.} The faults were designed by the same team that wrote the rules, so the rules may fit them better than unseen faults. Explanation accuracy is scored by keywords, which can miss a correct paraphrase or accept a vague one. The servers share hardware with other cloud tenants, and the slow-network fault left traces in the 5-minute latency window of the next run.
+
+\textit{Ethics.} No personal data is processed. Every action needs human approval, model output is never executed, and all fault injection was done on servers owned by the authors.
+
+\section{Conclusion and Future Work}
+This paper presented a tiered, human-approved self-healing agent for a three-tier application on AWS and evaluated it on thirteen real fault scenarios. For RQ1, the tiered agent chose the correct response in 94.9\% of runs and recovered 93.3\% of fixable runs with no unsafe action, compared with 76.9\% correct responses and a $2.4\times$ longer diagnosis time for an LLM-only agent. For RQ2, the compact incident brief reduced prompt size by 34\% and LLM latency by 19\% without reducing accuracy. The main result is that a small local LLM works well as an explainer on top of deterministic rules, but should not be the decision maker. Future work includes (i) learning rule thresholds from historical metrics instead of fixing them by hand and measuring memory including swap, (ii) evaluating the cloud tier and larger local models on faults that rules do not cover, and (iii) testing the agent on a microservice application with concurrent faults.
+
+\section*{AI-Use Declaration}
+\RES{Write honestly, for example: AI coding assistants (name them) were used to help write and debug parts of the agent and test code and to help draft and edit this report. All experiments were run by the authors on their own servers, and every number in this paper comes from the recorded experiment files.}
+
+\section*{Contribution Statement}
+\RES{Name1: ... ; Name2: ... ; Name3: ...}
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+\end{document}

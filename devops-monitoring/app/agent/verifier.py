@@ -1,7 +1,9 @@
 """Verify service recovery after a human-approved action."""
+import time
 from typing import Any, Callable
 import paramiko
 from app.config import settings
+from .catalog import CHECKS as CATALOG_CHECKS, SHOP_CHECK
 
 
 class Verifier:
@@ -39,10 +41,30 @@ class Verifier:
         finally:
             client.close()
 
-    def verify(self, action_id: str) -> dict:
+    def verify(self, action_id: str, attempts: int = 6, delay: float = 5.0) -> dict:
+        """Services need a few seconds after a restart, so re-check before giving up."""
+        result: dict = {}
+        for attempt in range(1, attempts + 1):
+            result = self._verify_once(action_id)
+            result["attempts"] = attempt
+            if result["verified"] or result.get("status") == "UNKNOWN_ACTION":
+                break
+            if attempt < attempts:
+                time.sleep(delay)
+        return result
+
+    def _verify_once(self, action_id: str) -> dict:
         checks = {}
+        if action_id in CATALOG_CHECKS:
+            spec = CATALOG_CHECKS[action_id]
+            for name, c in (("condition_cleared", spec), ("shop_health", SHOP_CHECK)):
+                res = self._ssh(c["server_key"], c["command"])
+                res["ok"] = bool(res.get("connected")) and c["ok"](str(res.get("output", "")))
+                checks[name] = res
+            ok = all(v["ok"] for v in checks.values())
+            return {"verified": ok, "status": "RECOVERED" if ok else "NOT_VERIFIED", "checks": checks}
         if action_id not in self.CHECKS:
-            return {"verified": False, "status": "NOT_VERIFIED", "checks": {"reason": "Unknown action"}}
+            return {"verified": False, "status": "UNKNOWN_ACTION", "checks": {"reason": "Unknown action"}}
         server_key, command = self.CHECKS[action_id]
         service = self._ssh(server_key, command)
         checks["service_or_container"] = service

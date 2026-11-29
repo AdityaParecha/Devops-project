@@ -3,7 +3,9 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query
+import hmac
+import os
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -28,10 +30,11 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    # Dashboard is served from this same app; only local origins may call it cross-site.
+    allow_origins=["http://localhost:8001", "http://127.0.0.1:8001"],
     allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type", "X-Agent-Token"],
 )
 
 if FRONTEND_DIR.exists():
@@ -506,6 +509,18 @@ devops_agent = DevOpsAgent(
 )
 
 
+AGENT_API_TOKEN = os.getenv("AGENT_API_TOKEN", "")
+
+
+def require_agent_token(request: Request, x_agent_token: str = Header(default="")):
+    """Actions that change servers need the token. Without a configured token, only localhost may call them."""
+    if AGENT_API_TOKEN:
+        if not hmac.compare_digest(x_agent_token, AGENT_API_TOKEN):
+            raise HTTPException(status_code=401, detail="Missing or wrong X-Agent-Token.")
+    elif (request.client.host if request.client else "") not in {"127.0.0.1", "::1", "localhost"}:
+        raise HTTPException(status_code=401, detail="Set AGENT_API_TOKEN to allow non-local agent actions.")
+
+
 class AgentApprovalRequest(BaseModel):
     approved: bool
 
@@ -530,12 +545,13 @@ def agent_status():
     }
 
 
-@app.post("/api/agent/investigate")
-def agent_investigate():
+@app.post("/api/agent/investigate", dependencies=[Depends(require_agent_token)])
+def agent_investigate(
+    mode: str | None = Query(default=None),
+    context: str | None = Query(default=None),
+):
     try:
-        return devops_agent.investigate()
-    except ReasonerError as exc:
-        raise HTTPException(status_code=502, detail=f"AI reasoning failed: {exc}")
+        return devops_agent.investigate(mode=mode, context=context)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Agent investigation failed: {exc}")
 
@@ -555,7 +571,7 @@ def agent_get_plan(plan_id: str):
     }
 
 
-@app.post("/api/agent/plans/{plan_id}/approve")
+@app.post("/api/agent/plans/{plan_id}/approve", dependencies=[Depends(require_agent_token)])
 def agent_approve_plan(plan_id: str, request: AgentApprovalRequest):
     if request.approved is not True:
         raise HTTPException(
@@ -580,7 +596,7 @@ class DemoFaultRequest(BaseModel):
     confirm: bool
 
 
-@app.post("/api/agent/demo/fault")
+@app.post("/api/agent/demo/fault", dependencies=[Depends(require_agent_token)])
 def agent_demo_fault(request: DemoFaultRequest):
     """Stop only the demo backend container, then immediately investigate it."""
     if request.confirm is not True:

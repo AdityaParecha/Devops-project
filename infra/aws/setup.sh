@@ -43,7 +43,7 @@ apt-get install -y -q curl gnupg ca-certificates
 log "Zabbix agent 2 (active checks to the laptop)"
 if ! dpkg -s zabbix-agent2 >/dev/null 2>&1; then
   if curl -fsSLo /tmp/zabbix-release.deb \
-      "https://repo.zabbix.com/zabbix/7.0/ubuntu/pool/main/z/zabbix-release/zabbix-release_latest_7.0+ubuntu24.04_all.deb"; then
+      "https://repo.zabbix.com/zabbix/7.0/ubuntu/pool/main/z/zabbix-release/zabbix-release_latest_7.0+ubuntu$(. /etc/os-release; echo $VERSION_ID)_all.deb"; then
     dpkg -i /tmp/zabbix-release.deb && apt-get update -q
   else
     echo "Zabbix 7.0 repo not reachable; using Ubuntu's own zabbix-agent2 (older agents still work with server 7.0)."
@@ -137,6 +137,14 @@ database)
     -e POSTGRES_DB=devops_demo -e POSTGRES_USER=devops -e POSTGRES_PASSWORD="$DB_PASSWORD" \
     -v pgdata:/var/lib/postgresql/data \
     docker.io/library/postgres:16-alpine
+  # Seed the shop's tables here: the shop's own seeding fails on an empty DB (psycopg3 has no Connection.executemany).
+  for _ in $(seq 1 30); do as_user podman exec postgres pg_isready -U devops -d devops_demo >/dev/null 2>&1 && break; sleep 2; done
+  sleep 3
+  as_user podman exec -i postgres psql -U devops -d devops_demo <<'SQL'
+CREATE TABLE IF NOT EXISTS products(id SERIAL PRIMARY KEY,name TEXT NOT NULL,price NUMERIC(10,2) NOT NULL);
+CREATE TABLE IF NOT EXISTS orders(id SERIAL PRIMARY KEY,product_id INT REFERENCES products(id),quantity INT NOT NULL,total NUMERIC(10,2) NOT NULL,created_at TIMESTAMPTZ DEFAULT NOW());
+INSERT INTO products(name,price) SELECT * FROM (VALUES ('Laptop Stand',2499),('Mechanical Keyboard',5999),('Wireless Mouse',1499),('USB-C Hub',1999)) v WHERE NOT EXISTS (SELECT 1 FROM products);
+SQL
   ;;
 backend)
   SHOP_DIR="$APP_HOME/devops-demo-shop"

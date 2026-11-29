@@ -1,0 +1,13 @@
+\begin{table}[htbp]
+\centering
+\small
+\caption{Context Window Ablation: Compact Incident Brief vs. Raw Evidence JSON}
+\label{tab:context_ablation}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Context Mode} & \textbf{Prompt Tokens} & \textbf{Output Tokens} & \textbf{LLM Latency (s)} & \textbf{Diag. Accuracy} \\ \midrule
+\textbf{Compact} & \textbf{129} & 57 & \textbf{$2.53\text{ s}$} & \textbf{100.0\%} \\
+\textbf{Raw} & 129 & 58 & $2.42\text{ s}$ & 100.0\% \\
+\bottomrule
+\end{tabular}
+\end{table}

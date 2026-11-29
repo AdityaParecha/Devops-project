@@ -1,0 +1,7 @@
+case,mode,context,started_at,detect_seconds,fix_seconds,correct_diagnosis,recovered,tier_used,llm_prompt_tokens,llm_output_tokens,llm_latency_seconds,explanation_correct,false_action,proposed_actions,agent_status,error
+backend_cpu_hog,tiered,compact,2026-11-24T11:24:50.110215+00:00,37.5,5.3,True,True,T0,172,54,13.85,True,True,kill_runaway_backend,RECOVERED,
+backend_memory_hog,tiered,compact,2026-11-24T11:26:48.105266+00:00,22.1,4.8,True,True,T0,124,54,2.652,True,False,kill_runaway_backend,RECOVERED,
+backend_disk_full,tiered,compact,2026-11-24T11:27:47.386228+00:00,18.5,0.7,True,False,T0,149,60,2.743,True,True,clean_tmp_backend,EXECUTED_NOT_VERIFIED,
+db_lock_contention,tiered,compact,2026-11-24T11:28:24.880353+00:00,22.5,5.2,True,True,T0,117,48,2.317,True,False,kill_long_db_queries,RECOVERED,
+backend_db_partition,tiered,compact,2026-11-24T11:29:42.806281+00:00,25.1,,True,,T0,209,58,2.706,True,False,,,
+backend_monitoring_down,tiered,compact,2026-11-24T11:30:44.972828+00:00,24.0,3.6,True,True,T0,158,59,2.856,True,False,restart_monitoring_backend,RECOVERED,
