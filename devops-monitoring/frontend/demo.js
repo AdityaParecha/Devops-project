@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const state = { scenarios: [], filter: 'All', running: null, plans: [], busy: false, events: [], series: {} };
+const state = { scenarios: [], filter: 'All', running: null, plans: [], busy: false, events: [], series: {}, lastMetrics: null, beforeMetrics: null };
 
 /* ---------------- toast ---------------- */
 function toast(msg, type='info'){
@@ -110,6 +110,7 @@ function countdown(secs, title){
 
 async function investigateAndRender(sc){
   stage(2,[0,1]);
+  state.beforeMetrics = state.lastMetrics ? {...state.lastMetrics} : null;
   event('Agent collecting evidence and reasoning…','info');
   const data=await api('/api/agent/investigate',{method:'POST'});
   state.plans=data.plans||[];
@@ -164,12 +165,18 @@ async function approve(planId, sc, btn){
     const r=await api(`/api/agent/plans/${encodeURIComponent(planId)}/approve`,{method:'POST',body:JSON.stringify({approved:true})});
     const ok=r.status==='RECOVERED';
     stage(5,[0,1,2,3,4,5], ok?null:5);
+    await loadMetrics();
+    const b=state.beforeMetrics, a=state.lastMetrics;
+    const fmtP95=v=>v==null?'—':`${Math.round(v*1000)}ms`;
+    const fmtErr=v=>v==null?'—':`${(v*100).toFixed(1)}%`;
+    const delta=(b&&a)?`<div style="color:var(--faint);font-size:12px;margin-top:3px">p95 latency: ${fmtP95(b.latency_p95_seconds)} → ${fmtP95(a.latency_p95_seconds)} · 5xx: ${fmtErr(b.error_ratio_5xx)} → ${fmtErr(a.error_ratio_5xx)}</div>`:'';
     const area=$('planArea');
     area.insertAdjacentHTML('beforeend',`
       <div class="banner ${ok?'good':'warn'}">
         <b>${ok?'✓ Recovery verified':'! Not fully verified'}</b>
         ${esc(r.status)} · ${esc(r.execution?.description||r.execution?.action_id||'action attempted')}
         <div style="color:var(--faint);font-size:12px;margin-top:3px">verification: ${esc(r.verification?.status||'n/a')}</div>
+        ${delta}
       </div>
       <button class="btn ghost sm" id="restoreCur">↺ Restore ${esc(sc.title)}</button>`);
     $('restoreCur').onclick=()=>restoreOne(sc.id);
@@ -242,6 +249,7 @@ async function loadMetrics(){
   try{
     const d=await api('/api/demo/metrics');
     const m=d.metrics||{};
+    state.lastMetrics=m;
     const rps=m.requests_per_second, p95=m.latency_p95_seconds, err=m.error_ratio_5xx;
     $('m_rps').textContent=rps==null?'0.0':rps.toFixed(1);
     $('m_p95').innerHTML=p95==null?'—':(p95<1?`${Math.round(p95*1000)}<small> ms</small>`:`${p95.toFixed(2)}<small> s</small>`);
@@ -252,6 +260,12 @@ async function loadMetrics(){
     const healthy=d.shop_healthy;
     $('shopState').textContent=healthy?'Shop healthy':'Shop unhealthy';
     $('shopPill').className='pill'+(healthy?'':' bad');
+    if(d.load && $('loadSelect') && document.activeElement!==$('loadSelect')){
+      $('loadSelect').value=String(d.load.users||0);
+    }
+    if(d.load && $('loadStat')){
+      $('loadStat').textContent=`${d.load.users||0} active · ${d.load.requests||0} req`;
+    }
     drawCharts();
   }catch(e){ /* keep last values */ }
 }
@@ -310,8 +324,55 @@ async function initGrafana(){
   }catch(e){ [$('grafanaLink'),$('grafanaLink2'),$('grafanaLink3')].forEach(a=>a&&(a.style.display='none')); const f=$('grafanaFrame'); if(f) f.closest('.card').style.display='none'; }
 }
 
+/* ---------------- live comparison ---------------- */
+async function runCompare(){
+  const btn=$('compareBtn');
+  btn.disabled=true; btn.textContent='Comparing…';
+  $('compareBody').innerHTML='<div class="empty">Collecting live evidence once and running Rules (T0) + LLM (T1) side-by-side…</div>';
+  event('Running live Rules vs LLM comparison…','info');
+  try{
+    const data=await api('/api/agent/compare?modes=rules,llm',{method:'POST'});
+    $('compareNote').textContent=`Evidence collected in ${data.collect_ms} ms`;
+    const res=data.results||{};
+    const cols=Object.keys(res).map(k=>{
+      const r=res[k]||{};
+      const toks=(r.tokens?.prompt_eval_count||0)+(r.tokens?.eval_count||0);
+      const act=(r.plans||[]).find(p=>p.approval_required && p.action_id!=='manual_investigation');
+      return `<div class="plan" style="margin:0">
+        <h4>${esc(k.toUpperCase())} · <span class="st-chip">${esc(r.tier||'—')}</span></h4>
+        <div class="meta">
+          <span>Latency <b>${esc(r.duration_ms)} ms</b></span>
+          <span>Tokens <b>${toks}</b></span>
+          <span>Findings <b>${(r.findings||[]).length}</b></span>
+          <span>Action <code>${esc(act?act.action_id:'none')}</code></span>
+        </div>
+        <p style="margin-top:8px">${esc(r.summary||'—')}</p>
+      </div>`;
+    }).join('');
+    $('compareBody').innerHTML=`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px">${cols}</div>`;
+    event('Live Rules vs LLM comparison complete.','success');
+  }catch(e){
+    $('compareBody').innerHTML=`<div class="banner warn"><b>Comparison failed</b>${esc(e.message)}</div>`;
+    event(`Comparison failed: ${e.message}`,'critical');
+    toast(e.message,'error');
+  }finally{
+    btn.disabled=false; btn.textContent='⚖ Compare Rules vs LLM';
+  }
+}
+
 /* ---------------- boot ---------------- */
 $('restoreAllBtn').onclick=restoreAll;
+$('compareBtn').onclick=runCompare;
+if($('loadSelect')){
+  $('loadSelect').onchange=async(e)=>{
+    const users=Number(e.target.value||0);
+    try{
+      const r=await api('/api/demo/load',{method:'POST',body:JSON.stringify({users})});
+      event(`Active virtual users set to ${r.users}.`,'info');
+      toast(`Active users: ${r.users}`,'success');
+    }catch(err){ toast(err.message,'error'); }
+  };
+}
 loadScenarios().catch(e=>{$('scnNote').textContent='failed';toast(e.message,'error');});
 initGrafana(); loadMetrics(); loadHosts(); loadLogs();
 setInterval(loadMetrics,2000);

@@ -557,6 +557,23 @@ def agent_investigate(
         raise HTTPException(status_code=500, detail=f"Agent investigation failed: {exc}")
 
 
+@app.post("/api/agent/compare", dependencies=[Depends(require_agent_token)])
+def agent_compare(
+    modes: str = Query(default="rules,llm"),
+    context: str | None = Query(default=None),
+):
+    try:
+        mode_list = [m.strip() for m in modes.split(",") if m.strip()]
+        return devops_agent.compare(modes=mode_list or ["rules", "llm"], context=context)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Agent comparison failed: {exc}")
+
+
+@app.get("/api/agent/history")
+def agent_history():
+    return {"history": devops_agent.get_history()}
+
+
 @app.get("/api/agent/plans/{plan_id}")
 def agent_get_plan(plan_id: str):
     record = devops_agent.get_plan(plan_id)
@@ -621,6 +638,10 @@ class ScenarioRequest(BaseModel):
     scenario: str
 
 
+class LoadRequest(BaseModel):
+    users: int
+
+
 @app.get("/demo")
 def demo_page():
     page = FRONTEND_DIR / "demo.html"
@@ -636,7 +657,21 @@ def demo_scenarios():
 
 @app.get("/api/demo/metrics")
 def demo_metrics():
-    return {"metrics": demo.live_metrics(), "shop_healthy": demo.shop_healthy()}
+    return {
+        "metrics": demo.live_metrics(),
+        "shop_healthy": demo.shop_healthy(),
+        "load": demo.get_active_users(),
+    }
+
+
+@app.get("/api/demo/load")
+def demo_get_load():
+    return demo.get_active_users()
+
+
+@app.post("/api/demo/load", dependencies=[Depends(require_agent_token)])
+def demo_set_load(request: LoadRequest):
+    return demo.set_active_users(request.users)
 
 
 @app.post("/api/demo/inject", dependencies=[Depends(require_agent_token)])

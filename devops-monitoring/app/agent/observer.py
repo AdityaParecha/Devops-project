@@ -1,6 +1,9 @@
 """Collect read-only evidence from Zabbix, Loki and the three SSH hosts."""
 from __future__ import annotations
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
+import subprocess
+import sys
 from typing import Any, Callable
 import paramiko
 import requests
@@ -29,6 +32,7 @@ class Observer:
         "memory_processes": "ps -eo pid,comm,%cpu,%mem --sort=-%mem | head -10",
     }
     _APP, _DB, _NGINX = settings.app_container, settings.db_container, settings.nginx_service
+    _CTR = settings.container_runtime
     HOST_COMMANDS = {
         "frontend": {
             "nginx_status": f"systemctl is-active {_NGINX}",
@@ -36,13 +40,13 @@ class Observer:
             "nginx_recent_logs": f"journalctl -u {_NGINX} -n 60 --no-pager",
         },
         "backend": {
-            "app_container_state": "docker inspect -f '{{.State.Status}}' " + _APP,
-            "app_container_health": "docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}no-healthcheck{{end}}' " + _APP,
-            "app_recent_logs": f"docker logs --tail 60 {_APP}",
+            "app_container_state": f"{_CTR} inspect -f '{{{{.State.Status}}}}' " + _APP,
+            "app_container_health": f"{_CTR} inspect -f '{{{{if .State.Health}}}}{{{{.State.Health.Status}}}}{{{{else}}}}no-healthcheck{{{{end}}}}' " + _APP,
+            "app_recent_logs": f"{_CTR} logs --tail 60 {_APP}",
         },
         "database": {
-            "postgres_container_state": "docker inspect -f '{{.State.Status}}' " + _DB,
-            "postgres_recent_logs": f"docker logs --tail 60 {_DB}",
+            "postgres_container_state": f"{_CTR} inspect -f '{{{{.State.Status}}}}' " + _DB,
+            "postgres_recent_logs": f"{_CTR} logs --tail 60 {_DB}",
         },
     }
 
@@ -66,9 +70,35 @@ class Observer:
             "exit_code": stdout.channel.recv_exit_status(),
         }
 
+    def _run_local_command(self, command: str) -> dict:
+        proc = subprocess.run(command, shell=True, capture_output=True, text=True, timeout=self.command_timeout)
+        return {
+            "command": command,
+            "output": (proc.stdout or "").strip()[:5000],
+            "error": (proc.stderr or "").strip()[:1500],
+            "exit_code": proc.returncode,
+        }
+
     def _ssh_diagnostics(self, server_key: str) -> dict:
         server = settings.servers[server_key]
         result = {"connected": False, "host": server["name"], "diagnostics": {}, "error": None}
+        if settings.is_local_host(server_key):
+            result["connected"] = True
+            if server_key == "frontend" and sys.platform == "darwin":
+                return result
+            commands = dict(self.COMMON_COMMANDS)
+            commands.update(self.HOST_COMMANDS.get(server_key, {}))
+            commands.update(EXTRA_DIAGNOSTICS.get(server_key, {}))
+            for name, command in commands.items():
+                try:
+                    result["diagnostics"][name] = self._run_local_command(command)
+                except Exception as exc:
+                    result["diagnostics"][name] = {
+                        "command": command, "output": "",
+                        "error": f"{type(exc).__name__}: {exc}", "exit_code": None,
+                    }
+            return result
+
         client = paramiko.SSHClient()
         client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
         try:
@@ -100,14 +130,20 @@ class Observer:
 
     def _prometheus(self) -> dict:
         """Latency / error-rate / traffic for the shop. Values are None when there is no traffic."""
+        def _query_one(name: str, query: str) -> tuple[str, float | None]:
+            r = requests.get(f"{PROMETHEUS_URL}/api/v1/query", params={"query": query}, timeout=5)
+            r.raise_for_status()
+            result = r.json()["data"]["result"]
+            value = float(result[0]["value"][1]) if result else None
+            return name, (None if value is None or value != value else round(value, 4))
+
         out: dict = {}
         try:
-            for name, query in PROM_QUERIES.items():
-                r = requests.get(f"{PROMETHEUS_URL}/api/v1/query", params={"query": query}, timeout=5)
-                r.raise_for_status()
-                result = r.json()["data"]["result"]
-                value = float(result[0]["value"][1]) if result else None
-                out[name] = None if value is None or value != value else round(value, 4)  # NaN -> None
+            with ThreadPoolExecutor(max_workers=len(PROM_QUERIES)) as pool:
+                futures = [pool.submit(_query_one, name, query) for name, query in PROM_QUERIES.items()]
+                for fut in as_completed(futures):
+                    name, val = fut.result()
+                    out[name] = val
         except Exception as exc:
             return {"error": f"{type(exc).__name__}: {exc}"}
         return out
@@ -117,33 +153,54 @@ class Observer:
             "collected_at": datetime.now(timezone.utc).isoformat(),
             "monitoring": {}, "logs": {}, "ssh": {}, "collection_warnings": [],
         }
-        try:
+
+        def _fetch_zabbix():
             overview = self.overview_collector()
-            evidence["monitoring"] = {
+            return {
                 "connected": True,
                 "servers": overview.get("servers", {}),
                 "problems": overview.get("problems", []),
             }
-        except Exception as exc:
-            evidence["monitoring"] = {"connected": False, "error": str(exc)}
-            evidence["collection_warnings"].append(f"Zabbix collection failed: {exc}")
 
-        evidence["app_metrics"] = self._prometheus()
-        if "error" in evidence["app_metrics"]:
-            evidence["collection_warnings"].append(f"Prometheus collection failed: {evidence['app_metrics']['error']}")
+        def _fetch_loki(host: str):
+            return self.loki.recent_logs(minutes=30, limit=100, host=host)
 
-        for server in settings.servers.values():
-            host = server["name"]
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            z_fut = pool.submit(_fetch_zabbix)
+            p_fut = pool.submit(self._prometheus)
+            loki_futs = {
+                server["name"]: pool.submit(_fetch_loki, server["name"])
+                for server in settings.servers.values()
+            }
+            ssh_futs = {
+                key: pool.submit(self._ssh_diagnostics, key)
+                for key in settings.servers
+            }
+
             try:
-                evidence["logs"][host] = self.loki.recent_logs(minutes=30, limit=100, host=host)
+                evidence["monitoring"] = z_fut.result()
             except Exception as exc:
-                evidence["logs"][host] = {"error": str(exc)}
-                evidence["collection_warnings"].append(f"Loki collection failed for {host}: {exc}")
+                evidence["monitoring"] = {"connected": False, "error": str(exc)}
+                evidence["collection_warnings"].append(f"Zabbix collection failed: {exc}")
 
-        for key in settings.servers:
-            evidence["ssh"][key] = self._ssh_diagnostics(key)
-            if not evidence["ssh"][key]["connected"]:
+            evidence["app_metrics"] = p_fut.result()
+            if "error" in evidence["app_metrics"]:
                 evidence["collection_warnings"].append(
-                    f"SSH unavailable for {settings.servers[key]['name']}"
+                    f"Prometheus collection failed: {evidence['app_metrics']['error']}"
                 )
+
+            for host, fut in loki_futs.items():
+                try:
+                    evidence["logs"][host] = fut.result()
+                except Exception as exc:
+                    evidence["logs"][host] = {"error": str(exc)}
+                    evidence["collection_warnings"].append(f"Loki collection failed for {host}: {exc}")
+
+            for key, fut in ssh_futs.items():
+                evidence["ssh"][key] = fut.result()
+                if not evidence["ssh"][key]["connected"]:
+                    evidence["collection_warnings"].append(
+                        f"SSH unavailable for {settings.servers[key]['name']}"
+                    )
+
         return evidence

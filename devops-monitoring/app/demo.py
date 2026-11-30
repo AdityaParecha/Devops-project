@@ -13,6 +13,10 @@ this file are ever executed; nothing here takes free-form input from the client.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import random
+import threading
+import time
 import requests
 
 from app.config import settings
@@ -21,6 +25,7 @@ from app.agent.verifier import Verifier
 
 APP = settings.app_container
 DB = settings.db_container
+CTR = settings.container_runtime
 NGINX = settings.nginx_service
 MON = settings.monitoring_services
 DB_IP = settings.servers["database"]["ssh_host"]
@@ -32,9 +37,9 @@ FILL = "/var/tmp/aiops-fill"
 NGX = "/etc/nginx/sites-available/default"
 MEMHOG = ('nohup timeout 900 python3 -c "import time; a = bytearray(550 * 1024 * 1024); '
           'time.sleep(900)  # aiops_memhog" >/dev/null 2>&1 &')
-LOCK = (f'docker exec -d {DB} psql -U {settings.db_user} -d {settings.db_name} -c '
+LOCK = (f'{CTR} exec -d {DB} psql -U {settings.db_user} -d {settings.db_name} -c '
         '"BEGIN; LOCK TABLE products IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep(900);"')
-KILL_LONG = (f'docker exec {DB} psql -U {settings.db_user} -d {settings.db_name} -tAc '
+KILL_LONG = (f'{CTR} exec {DB} psql -U {settings.db_user} -d {settings.db_name} -tAc '
              '"select count(pg_terminate_backend(pid)) from pg_stat_activity where '
              f"datname='{settings.db_name}' and pid<>pg_backend_pid() and state<>'idle' "
              "and now()-query_start > interval '5 seconds'\"")
@@ -61,15 +66,15 @@ SCENARIOS: dict[str, dict] = {
     "backend_stopped": _s(
         "backend", "Backend container stopped", "Availability", "HIGH",
         "The demo application container is stopped, taking the shop API offline.",
-        f"docker stop -t 2 {APP}", f"docker start {APP}", "restart_backend", "▣"),
+        f"{CTR} stop -t 2 {APP}", f"{CTR} start {APP}", "restart_backend", "▣"),
     "backend_killed": _s(
         "backend", "Backend container killed", "Availability", "HIGH",
         "The application container is killed abruptly (SIGKILL), as in a crash.",
-        f"docker kill {APP}", f"docker start {APP}", "restart_backend", "✖"),
+        f"{CTR} kill {APP}", f"{CTR} start {APP}", "restart_backend", "✖"),
     "database_stopped": _s(
         "database", "Database container stopped", "Availability", "CRITICAL",
         "PostgreSQL is stopped; the backend can no longer serve data.",
-        f"docker stop -t 2 {DB}", f"docker start {DB}", "restart_database", "▤"),
+        f"{CTR} stop -t 2 {DB}", f"{CTR} start {DB}", "restart_database", "▤"),
     "nginx_stopped": _s(
         "frontend", "Nginx stopped", "Availability", "HIGH",
         "The web server is stopped, so the storefront stops responding.",
@@ -177,8 +182,8 @@ def restore_all() -> dict:
         ("database", KILL_LONG),
         ("frontend", f"[ -f /tmp/ngx.bak ] && sudo -n cp /tmp/ngx.bak {NGX} && rm -f /tmp/ngx.bak; "
                      f"sudo -n systemctl start {NGINX} || true"),
-        ("database", f"docker start {DB}"),
-        ("backend", f"docker start {APP}"),
+        ("database", f"{CTR} start {DB}"),
+        ("backend", f"{CTR} start {APP}"),
         ("frontend", f"sudo -n systemctl start {NGINX} || true"),
     ]
     for key, cmd in steps:
@@ -187,23 +192,89 @@ def restore_all() -> dict:
 
 
 def shop_healthy() -> bool:
+    url = (settings.app_health_url
+           if settings.is_local_host("frontend")
+           else f"http://{settings.servers['frontend']['ssh_host']}/api/health")
     try:
-        r = requests.get(f"http://{settings.servers['frontend']['ssh_host']}/api/health", timeout=8)
+        r = requests.get(url, timeout=4)
         return r.ok and r.json().get("database") == "healthy"
     except Exception:
         return False
 
 
+_LOAD_LOCK = threading.Lock()
+_LOAD_STATE = {"users": 0, "requests": 0, "errors": 0, "stop": None, "threads": []}
+
+
+def _load_worker(stop_evt: threading.Event):
+    paths = ["/api/products", "/api/orders?limit=5", "/api/stats", "/api/health"]
+    base = settings.app_base_url
+    while not stop_evt.is_set():
+        try:
+            if random.random() < 0.15:
+                r = requests.post(
+                    f"{base}/api/orders",
+                    json={"product_id": random.randint(1, 4), "quantity": random.randint(1, 3)},
+                    timeout=3,
+                )
+            else:
+                r = requests.get(f"{base}{random.choice(paths)}", timeout=3)
+            with _LOAD_LOCK:
+                _LOAD_STATE["requests"] += 1
+                if r.status_code >= 500:
+                    _LOAD_STATE["errors"] += 1
+        except Exception:
+            with _LOAD_LOCK:
+                _LOAD_STATE["requests"] += 1
+                _LOAD_STATE["errors"] += 1
+        stop_evt.wait(random.uniform(0.35, 0.9))
+
+
+def set_active_users(users: int) -> dict:
+    users = max(0, min(50, int(users)))
+    with _LOAD_LOCK:
+        old_stop = _LOAD_STATE["stop"]
+        if old_stop is not None:
+            old_stop.set()
+        _LOAD_STATE["threads"] = []
+        _LOAD_STATE["users"] = users
+        if users > 0:
+            stop_evt = threading.Event()
+            _LOAD_STATE["stop"] = stop_evt
+            for _ in range(users):
+                t = threading.Thread(target=_load_worker, args=(stop_evt,), daemon=True)
+                t.start()
+                _LOAD_STATE["threads"].append(t)
+        else:
+            _LOAD_STATE["stop"] = None
+    return get_active_users()
+
+
+def get_active_users() -> dict:
+    with _LOAD_LOCK:
+        return {
+            "users": _LOAD_STATE["users"],
+            "requests": _LOAD_STATE["requests"],
+            "errors": _LOAD_STATE["errors"],
+        }
+
+
 def live_metrics() -> dict:
     """Current shop metrics from Prometheus for the live charts (no SSH)."""
+    def _q(name: str, query: str) -> tuple[str, float | None]:
+        r = requests.get(f"{PROMETHEUS_URL}/api/v1/query", params={"query": query}, timeout=4)
+        r.raise_for_status()
+        result = r.json()["data"]["result"]
+        v = float(result[0]["value"][1]) if result else None
+        return name, (None if v is None or v != v else round(v, 4))
+
     out: dict = {}
     try:
-        for name, query in PROM_QUERIES.items():
-            r = requests.get(f"{PROMETHEUS_URL}/api/v1/query", params={"query": query}, timeout=4)
-            r.raise_for_status()
-            result = r.json()["data"]["result"]
-            v = float(result[0]["value"][1]) if result else None
-            out[name] = None if v is None or v != v else round(v, 4)
+        with ThreadPoolExecutor(max_workers=len(PROM_QUERIES)) as pool:
+            futs = [pool.submit(_q, name, query) for name, query in PROM_QUERIES.items()]
+            for fut in as_completed(futs):
+                name, val = fut.result()
+                out[name] = val
     except Exception as exc:
         return {"error": f"{type(exc).__name__}: {exc}"}
     return out

@@ -1,7 +1,10 @@
 """Orchestrates observe -> reason -> plan -> human approval -> execute -> verify."""
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from threading import RLock
+import time
 from typing import Any, Callable
+from app.config import settings
 from .executor import Executor
 from .observer import Observer
 from .planner import Planner
@@ -23,6 +26,7 @@ class DevOpsAgent:
         self.executor = executor or Executor()
         self.verifier = verifier or Verifier(overview_collector, loki_client)
         self._plans: dict[str, dict] = {}
+        self._history: list[dict] = []
         self._lock = RLock()
 
     def investigate(self, mode: str | None = None, context: str | None = None) -> dict:
@@ -87,7 +91,7 @@ class DevOpsAgent:
 
             # Cascade resolution: if database was restarted successfully, check if backend container also needs restart
             if plan["action_id"] == "restart_database" and execution.get("success") and verification.get("verified"):
-                backend_check = self.verifier._ssh("backend", "docker inspect -f '{{.State.Status}}' devops-demo-app")
+                backend_check = self.verifier._ssh("backend", f"{settings.container_runtime} inspect -f '{{{{.State.Status}}}}' {settings.app_container}")
                 if backend_check.get("connected") and backend_check.get("output", "").strip().lower() in {"exited", "dead"}:
                     self.executor.execute("restart_backend", approved=True, target_host="Backend")
                     self.verifier.verify("restart_backend")
@@ -103,3 +107,53 @@ class DevOpsAgent:
             record["execution"] = execution
             record["verification"] = verification
         return {"plan_id": plan_id, "status": final_status, "execution": execution, "verification": verification}
+
+    def compare(self, modes: list[str] | None = None, context: str | None = None) -> dict:
+        """Collect evidence once and compare multiple reasoning modes side-by-side live."""
+        target_modes = modes or ["rules", "llm"]
+        t0 = time.perf_counter()
+        evidence = self.observer.collect()
+        collect_ms = round((time.perf_counter() - t0) * 1000, 1)
+
+        def _run_mode(m: str) -> tuple[str, dict]:
+            start = time.perf_counter()
+            diag = self.reasoner.analyze(evidence, mode=m, context=context)
+            plans = self.planner.create_plans(diag, evidence)
+            dur_ms = round((time.perf_counter() - start) * 1000, 1)
+            with self._lock:
+                for plan in plans:
+                    self._plans[plan.plan_id] = {
+                        "plan": plan.to_dict(), "evidence": evidence,
+                        "diagnosis": diag.to_dict(), "execution": None, "verification": None,
+                    }
+            return m, {
+                "mode": m,
+                "tier": diag.tier,
+                "model": diag.model,
+                "duration_ms": dur_ms,
+                "tokens": diag.tokens,
+                "summary": diag.summary,
+                "findings": [f.to_dict() for f in diag.findings],
+                "plans": [p.to_dict() for p in plans],
+                "warnings": diag.warnings,
+            }
+
+        results: dict[str, dict] = {}
+        with ThreadPoolExecutor(max_workers=len(target_modes)) as pool:
+            for mode_name, res in pool.map(_run_mode, target_modes):
+                results[mode_name] = res
+
+        entry = {
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "collect_ms": collect_ms,
+            "app_metrics": evidence.get("app_metrics", {}),
+            "results": results,
+        }
+        with self._lock:
+            self._history.insert(0, entry)
+            self._history = self._history[:20]
+        return entry
+
+    def get_history(self) -> list[dict]:
+        with self._lock:
+            return list(self._history)

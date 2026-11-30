@@ -15,6 +15,14 @@
     </div>
     <div class="top-actions">
       <span class="pill" id="shopPill"><i></i> <span id="shopState">Checking shop…</span></span>
+      <select id="loadSelect" class="btn ghost sm" title="Active virtual users hitting the shop">
+        <option value="0">Users: 0</option>
+        <option value="5">Users: 5</option>
+        <option value="15">Users: 15</option>
+        <option value="30">Users: 30</option>
+      </select>
+      <span class="pill" id="loadStat" style="font-size:12px">0 req</span>
+      <button class="btn primary sm" id="compareBtn">⚖ Compare Rules vs LLM</button>
       <a class="btn ghost sm" id="grafanaLink" href="#" target="_blank" rel="noreferrer">Open Grafana ↗</a>
       <a class="btn ghost sm" href="/" >Dashboard</a>
       <button class="btn danger sm" id="restoreAllBtn">↺ Restore everything</button>
@@ -76,6 +84,14 @@
           <div class="empty">Pick a scenario on the left and press <b>Launch</b> to start the loop.</div>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- live mode comparison -->
+  <div class="card" style="margin-top:18px" id="compareCard">
+    <div class="hd"><h2>Live comparison · Rules (T0) vs LLM (T1)</h2><span class="note" id="compareNote">Same live evidence snapshot</span></div>
+    <div class="bd" id="compareBody">
+      <div class="empty">Click <b>⚖ Compare Rules vs LLM</b> above to benchmark both engines side-by-side on the current live state.</div>
     </div>
   </div>
 

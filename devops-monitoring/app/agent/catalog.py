@@ -28,7 +28,8 @@ RUNAWAY_FIND = (
     f"awk '$5 !~ /libpod/ && $4 !~ /^({_SAFE_COMMS})$/ && ($2 > {_CPU} || $3 > {_MEM}) {{print $1, $4, $2, $3}}' | head -3"
 )
 LARGE_TMP_FIND = f"find /var/tmp /tmp -xdev -type f -user {USER} -size +{_TMP_MB}M 2>/dev/null | head -5"
-PSQL = f"docker exec {settings.db_container} psql -U {settings.db_user} -d {settings.db_name} -tAc"
+_CTR = settings.container_runtime
+PSQL = f"{_CTR} exec {settings.db_container} psql -U {settings.db_user} -d {settings.db_name} -tAc"
 LONG_QUERY_SQL = (f"select count(*) from pg_stat_activity where datname='{settings.db_name}' and pid<>pg_backend_pid() "
                   f"and state<>'idle' and now()-query_start > interval '{_QSEC} seconds'")
 

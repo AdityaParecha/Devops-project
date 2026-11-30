@@ -1,4 +1,5 @@
-"""Fixed SSH action allowlist. No free-form command execution."""
+"""Fixed SSH/local action allowlist. No free-form command execution."""
+import subprocess
 from typing import Any
 import paramiko
 from app.config import settings
@@ -10,6 +11,7 @@ class ExecutionRejected(RuntimeError):
 
 
 class Executor:
+    _CTR = settings.container_runtime
     ACTIONS = {
         "restart_nginx": {
             "server_key": "frontend",
@@ -18,12 +20,12 @@ class Executor:
         },
         "restart_backend": {
             "server_key": "backend",
-            "command": f"docker restart {settings.app_container}",
+            "command": f"{_CTR} restart {settings.app_container}",
             "description": "Restart demo application container on Backend",
         },
         "restart_database": {
             "server_key": "database",
-            "command": f"docker restart {settings.db_container}",
+            "command": f"{_CTR} restart {settings.db_container}",
             "description": "Restart PostgreSQL container on Database",
         },
     }
@@ -42,6 +44,15 @@ class Executor:
         server = settings.servers[action["server_key"]]
         if target_host and target_host != server["name"]:
             raise ExecutionRejected("Requested host does not match the allowlisted target.")
+
+        if settings.is_local_host(action["server_key"]):
+            proc = subprocess.run(action["command"], shell=True, capture_output=True, text=True, timeout=self.timeout)
+            return {
+                "executed": True, "action_id": action_id, "host": server["name"],
+                "description": action["description"], "command": action["command"],
+                "exit_code": proc.returncode, "output": (proc.stdout or "").strip()[:2000],
+                "error": (proc.stderr or "").strip()[:1200], "success": proc.returncode == 0,
+            }
 
         client = paramiko.SSHClient()
         client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
@@ -72,7 +83,15 @@ class Executor:
         if confirmed is not True:
             raise ExecutionRejected("Explicit confirmation is required for demo fault injection.")
         server = settings.servers["backend"]
-        command = f"docker stop {settings.app_container}"
+        command = f"{settings.container_runtime} stop {settings.app_container}"
+        if settings.is_local_host("backend"):
+            proc = subprocess.run(command, shell=True, capture_output=True, text=True, timeout=self.timeout)
+            return {
+                "success": proc.returncode == 0, "host": server["name"],
+                "fault": "BACKEND_CONTAINER_STOPPED", "command": command,
+                "exit_code": proc.returncode, "output": (proc.stdout or "").strip()[:1000],
+                "error": (proc.stderr or "").strip()[:1000],
+            }
         client = paramiko.SSHClient()
         client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
         try:
