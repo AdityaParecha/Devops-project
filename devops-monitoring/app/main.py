@@ -228,6 +228,50 @@ def normalize_host(host_name, host_data):
     }
 
 
+def _local_podman_overview():
+    """Fallback host/container CPU metrics when Zabbix is unavailable in local Podman mode."""
+    import subprocess
+    cpu_map = {}
+    try:
+        proc = subprocess.run(
+            [settings.container_runtime, "stats", "--no-stream", "--format", "{{.Name}}|{{.CPUPerc}}"],
+            capture_output=True, text=True, timeout=4,
+        )
+        if proc.returncode == 0:
+            for line in (proc.stdout or "").splitlines():
+                if "|" in line:
+                    name, pct = line.split("|", 1)
+                    try:
+                        cpu_map[name.strip()] = round(float(pct.strip().rstrip("%")), 2)
+                    except ValueError:
+                        pass
+    except Exception:
+        pass
+
+    backend_cpu = cpu_map.get(settings.app_container, 0.0)
+    db_cpu = cpu_map.get(settings.db_container, 0.0)
+    frontend_cpu = cpu_map.get("prometheus", 0.0)
+    val_map = {"frontend": frontend_cpu, "backend": backend_cpu, "database": db_cpu}
+    servers = {}
+    for key, server in settings.servers.items():
+        servers[key] = {
+            "name": server["name"],
+            "hostid": f"local-{key}",
+            "ip": "127.0.0.1",
+            "status": "LOCAL_PODMAN",
+            "item_count": 1,
+            "data_age_seconds": 0,
+            "metrics": {
+                "cpu_utilization": {
+                    "value": val_map.get(key, 0.0),
+                    "units": "%",
+                    "name": f"{settings.container_runtime} container CPU",
+                }
+            },
+        }
+    return {"servers": servers, "problems": []}
+
+
 def collect_overview():
     host_names = [
         server["zabbix_host"]
@@ -238,6 +282,8 @@ def collect_overview():
         snapshot = zabbix.snapshot(host_names)
         problems = zabbix.problems(limit=30)
     except ZabbixError as exc:
+        if settings.local_mode:
+            return _local_podman_overview()
         raise HTTPException(
             status_code=502,
             detail=f"Zabbix error: {exc}",
@@ -572,6 +618,124 @@ def agent_compare(
 @app.get("/api/agent/history")
 def agent_history():
     return {"history": devops_agent.get_history()}
+
+
+@app.on_event("startup")
+def start_background_watcher():
+    if settings.watcher_enabled:
+        devops_agent.start_watcher(settings.watcher_interval_seconds)
+
+
+@app.on_event("shutdown")
+def stop_background_watcher():
+    devops_agent.stop_watcher()
+
+
+@app.get("/api/agent/watcher")
+def agent_watcher_status():
+    return devops_agent.get_watcher_state()
+
+
+class WatcherToggleRequest(BaseModel):
+    enabled: bool
+    interval_seconds: int | None = None
+
+
+@app.post("/api/agent/watcher/toggle", dependencies=[Depends(require_agent_token)])
+def agent_watcher_toggle(request: WatcherToggleRequest):
+    if request.enabled:
+        return devops_agent.start_watcher(request.interval_seconds)
+    return devops_agent.stop_watcher()
+
+
+@app.post("/api/agent/watcher/auto-heal", dependencies=[Depends(require_agent_token)])
+def agent_watcher_auto_heal(request: WatcherToggleRequest):
+    return devops_agent.set_auto_heal(request.enabled)
+
+
+@app.get("/api/agent/discovery")
+def agent_discovery():
+    from app.agent.discovery import discover_services
+    return discover_services()
+
+
+@app.get("/api/agent/memory")
+def agent_memory(limit: int = Query(default=20, ge=1, le=100)):
+    return devops_agent.memory.analytics(limit=limit)
+
+
+@app.get("/api/agent/changes")
+def agent_changes(window_minutes: int = Query(default=30, ge=5, le=240)):
+    from app.agent.changes import collect_recent_changes
+    return collect_recent_changes(window_minutes=window_minutes)
+
+
+@app.get("/api/agent/k8s/status")
+def agent_k8s_status():
+    from app.agent.k8s import get_k8s_status
+    load = demo.get_active_users()
+    metrics = demo.live_metrics()
+    return get_k8s_status(active_users=load.get("users", 0), rps=metrics.get("requests_per_second"))
+
+
+class ScaleRequest(BaseModel):
+    replicas: int
+
+
+@app.post("/api/agent/k8s/scale", dependencies=[Depends(require_agent_token)])
+def agent_k8s_scale(request: ScaleRequest):
+    from app.agent.k8s import scale_deployment
+    return scale_deployment(request.replicas)
+
+
+@app.get("/api/agent/notify/status")
+def agent_notify_status():
+    return devops_agent.notifier.status()
+
+
+class RedactPreviewRequest(BaseModel):
+    text: str
+
+
+@app.post("/api/agent/redact/preview")
+def agent_redact_preview(request: RedactPreviewRequest):
+    from app.agent.redactor import redact_text
+    redacted, count = redact_text(request.text)
+    return {"redacted_text": redacted, "redacted_count": count}
+
+
+@app.post("/api/agent/notify/test", dependencies=[Depends(require_agent_token)])
+def agent_notify_test():
+    return devops_agent.notifier.notify_incident(
+        incident_key="test-webhook-preview",
+        title="Test AIOps Alert (Webhook Check)",
+        summary="This is a test alert from AI DevOps Control Center confirming webhook formatting & One-Click Approve links.",
+        severity="MEDIUM",
+        host="Backend",
+        action_id="restart_backend",
+        plan_id="test-plan",
+        suppressed_count=2,
+        recall={"seen_before": 3, "success_rate_pct": 100.0, "avg_mttr_seconds": 4.2},
+        force=True,
+    )
+
+
+@app.get("/api/agent/plans/{plan_id}/quick-approve")
+def agent_quick_approve(plan_id: str, request: Request, token: str = Query(default="")):
+    """One-Click Approve link target for Slack / Discord alerts."""
+    if AGENT_API_TOKEN:
+        if not hmac.compare_digest(token, AGENT_API_TOKEN):
+            raise HTTPException(status_code=401, detail="Invalid or missing approval token.")
+    elif (request.client.host if request.client else "") not in {"127.0.0.1", "::1", "localhost"}:
+        raise HTTPException(status_code=401, detail="Set AGENT_API_TOKEN to allow non-local approvals.")
+    try:
+        return devops_agent.execute_approved_plan(plan_id=plan_id, approved=True)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Plan not found or expired.")
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Quick-approve execution failed: {exc}")
 
 
 @app.get("/api/agent/plans/{plan_id}")

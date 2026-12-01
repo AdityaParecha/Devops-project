@@ -10,10 +10,21 @@ from .catalog import CHECKS as CATALOG_CHECKS, SHOP_CHECK
 
 class Verifier:
     _CTR = settings.container_runtime
+    _NS = settings.k8s_namespace
     CHECKS = {
         "restart_nginx": ("frontend", f"systemctl is-active {settings.nginx_service}"),
-        "restart_backend": ("backend", f"{_CTR} inspect -f '{{{{.State.Status}}}}' " + settings.app_container),
-        "restart_database": ("database", f"{_CTR} inspect -f '{{{{.State.Status}}}}' " + settings.db_container),
+        "restart_backend": (
+            "backend",
+            f"kubectl -n {_NS} get pod -l app={settings.app_container} -o jsonpath='{{.items[0].status.phase}}' | tr '[:upper:]' '[:lower:]'"
+            if _CTR == "k8s"
+            else f"{_CTR} inspect -f '{{{{.State.Status}}}}' " + settings.app_container,
+        ),
+        "restart_database": (
+            "database",
+            f"kubectl -n {_NS} get pod -l app={settings.db_container} -o jsonpath='{{.items[0].status.phase}}' | tr '[:upper:]' '[:lower:]'"
+            if _CTR == "k8s"
+            else f"{_CTR} inspect -f '{{{{.State.Status}}}}' " + settings.db_container,
+        ),
     }
 
     def __init__(self, overview_collector: Callable[[], dict], loki_client: Any, timeout: int = 12):
@@ -69,6 +80,11 @@ class Verifier:
 
     def _verify_once(self, action_id: str) -> dict:
         checks = {}
+        if action_id.startswith("restart_discovered:"):
+            cname = action_id.split(":", 1)[1].strip()
+            res = self._ssh("backend", f"{self._CTR} inspect -f '{{{{.State.Status}}}}' {cname}")
+            ok = res.get("connected") is True and res.get("exit_code") == 0 and res.get("output", "").strip().lower() == "running"
+            return {"verified": ok, "status": "RECOVERED" if ok else "NOT_VERIFIED", "checks": {"container": res}}
         if action_id in CATALOG_CHECKS:
             spec = CATALOG_CHECKS[action_id]
             for name, c in (("condition_cleared", spec), ("shop_health", SHOP_CHECK)):

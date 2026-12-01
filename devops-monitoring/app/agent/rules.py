@@ -63,35 +63,28 @@ def _parse_cpu_processes(output: str) -> tuple[float | None, str | None, str | N
 
 
 def _parse_df_root(output: str) -> tuple[float | None, str | None, str | None]:
-    """Parse output of `df -h`.
+    """Parse output of `df -h` (supports both Linux 6-col and macOS 9-col formats).
     Returns (used_pct, avail_str, mount_point).
     """
     lines = [line.strip() for line in output.splitlines() if line.strip()]
     for line in lines[1:]:
         parts = line.split()
-        # Filesystem Size Used Avail Use% Mounted on
-        if len(parts) >= 6:
-            mount = parts[5]
-            use_str = parts[4].rstrip("%")
-            avail = parts[3]
-            if mount in ("/", "/var") or parts[0].startswith("/dev/"):
-                try:
-                    pct = float(use_str)
-                    if mount == "/":
-                        return pct, avail, mount
-                except ValueError:
-                    continue
-    # Fallback to any filesystem with high usage if / not explicitly matched
-    for line in lines[1:]:
-        parts = line.split()
-        if len(parts) >= 6:
-            use_str = parts[4].rstrip("%")
-            try:
-                pct = float(use_str)
-                if pct >= RULE_THRESHOLDS["disk_used_percent"]["value"]:
-                    return pct, parts[3], parts[5]
-            except ValueError:
-                continue
+        if len(parts) < 6:
+            continue
+        fs, mount = parts[0], parts[-1]
+        if fs in {"devfs", "map"} or fs.startswith("map "):
+            continue
+        # Capacity/Use% is the first column ending in '%' (col 4 on both Linux and macOS)
+        pct_idx = next((i for i, p in enumerate(parts) if p.endswith("%")), None)
+        if pct_idx is None or pct_idx < 1:
+            continue
+        avail = parts[pct_idx - 1]
+        try:
+            pct = float(parts[pct_idx].rstrip("%"))
+        except ValueError:
+            continue
+        if mount in ("/", "/System/Volumes/Data"):
+            return pct, avail, mount
     return None, None, None
 
 

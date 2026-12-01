@@ -1,4 +1,5 @@
 """Fixed SSH/local action allowlist. No free-form command execution."""
+import re
 import subprocess
 from typing import Any
 import paramiko
@@ -12,6 +13,7 @@ class ExecutionRejected(RuntimeError):
 
 class Executor:
     _CTR = settings.container_runtime
+    _NS = settings.k8s_namespace
     ACTIONS = {
         "restart_nginx": {
             "server_key": "frontend",
@@ -20,12 +22,20 @@ class Executor:
         },
         "restart_backend": {
             "server_key": "backend",
-            "command": f"{_CTR} restart {settings.app_container}",
+            "command": (
+                f"kubectl -n {_NS} rollout restart deployment/{settings.app_container}"
+                if _CTR == "k8s"
+                else f"{_CTR} restart {settings.app_container}"
+            ),
             "description": "Restart demo application container on Backend",
         },
         "restart_database": {
             "server_key": "database",
-            "command": f"{_CTR} restart {settings.db_container}",
+            "command": (
+                f"kubectl -n {_NS} rollout restart statefulset/{settings.db_container}"
+                if _CTR == "k8s"
+                else f"{_CTR} restart {settings.db_container}"
+            ),
             "description": "Restart PostgreSQL container on Database",
         },
     }
@@ -38,6 +48,18 @@ class Executor:
     def execute(self, action_id: str, approved: bool, target_host: str | None = None) -> dict[str, Any]:
         if approved is not True:
             raise ExecutionRejected("Explicit human approval is required.")
+        if action_id.startswith("restart_discovered:"):
+            cname = action_id.split(":", 1)[1].strip()
+            if not re.match(r"^[a-zA-Z0-9_.-]+$", cname):
+                raise ExecutionRejected("Invalid discovered container name.")
+            cmd = f"{self._CTR} restart {cname}"
+            proc = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=self.timeout)
+            return {
+                "executed": True, "action_id": action_id, "host": cname,
+                "description": f"Restart discovered service {cname}", "command": cmd,
+                "exit_code": proc.returncode, "output": (proc.stdout or "").strip()[:2000],
+                "error": (proc.stderr or "").strip()[:1200], "success": proc.returncode == 0,
+            }
         if action_id not in self.ACTIONS:
             raise ExecutionRejected("Action is not in the fixed allowlist.")
         action = self.ACTIONS[action_id]

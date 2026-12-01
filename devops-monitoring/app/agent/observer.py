@@ -9,6 +9,7 @@ import paramiko
 import requests
 from app.config import settings
 from .catalog import EXTRA_DIAGNOSTICS
+from .changes import collect_recent_changes
 
 PROMETHEUS_URL = settings.prometheus_url
 # Shop request metrics over the last 2 minutes (fault endpoints and /metrics excluded).
@@ -33,6 +34,7 @@ class Observer:
     }
     _APP, _DB, _NGINX = settings.app_container, settings.db_container, settings.nginx_service
     _CTR = settings.container_runtime
+    _NS = settings.k8s_namespace
     HOST_COMMANDS = {
         "frontend": {
             "nginx_status": f"systemctl is-active {_NGINX}",
@@ -40,13 +42,33 @@ class Observer:
             "nginx_recent_logs": f"journalctl -u {_NGINX} -n 60 --no-pager",
         },
         "backend": {
-            "app_container_state": f"{_CTR} inspect -f '{{{{.State.Status}}}}' " + _APP,
-            "app_container_health": f"{_CTR} inspect -f '{{{{if .State.Health}}}}{{{{.State.Health.Status}}}}{{{{else}}}}no-healthcheck{{{{end}}}}' " + _APP,
-            "app_recent_logs": f"{_CTR} logs --tail 60 {_APP}",
+            "app_container_state": (
+                f"kubectl -n {_NS} get pod -l app={_APP} -o jsonpath='{{.items[0].status.phase}}' | tr '[:upper:]' '[:lower:]' | sed 's/failed/exited/'"
+                if _CTR == "k8s"
+                else f"{_CTR} inspect -f '{{{{.State.Status}}}}' " + _APP
+            ),
+            "app_container_health": (
+                f"kubectl -n {_NS} get deploy {_APP} -o jsonpath='{{.status.readyReplicas}}/{{.status.replicas}}'"
+                if _CTR == "k8s"
+                else f"{_CTR} inspect -f '{{{{if .State.Health}}}}{{{{.State.Health.Status}}}}{{{{else}}}}no-healthcheck{{{{end}}}}' " + _APP
+            ),
+            "app_recent_logs": (
+                f"kubectl -n {_NS} logs -l app={_APP} --tail=60"
+                if _CTR == "k8s"
+                else f"{_CTR} logs --tail 60 {_APP}"
+            ),
         },
         "database": {
-            "postgres_container_state": f"{_CTR} inspect -f '{{{{.State.Status}}}}' " + _DB,
-            "postgres_recent_logs": f"{_CTR} logs --tail 60 {_DB}",
+            "postgres_container_state": (
+                f"kubectl -n {_NS} get pod -l app={_DB} -o jsonpath='{{.items[0].status.phase}}' | tr '[:upper:]' '[:lower:]' | sed 's/failed/exited/'"
+                if _CTR == "k8s"
+                else f"{_CTR} inspect -f '{{{{.State.Status}}}}' " + _DB
+            ),
+            "postgres_recent_logs": (
+                f"kubectl -n {_NS} logs -l app={_DB} --tail=60"
+                if _CTR == "k8s"
+                else f"{_CTR} logs --tail 60 {_DB}"
+            ),
         },
     }
 
@@ -165,9 +187,10 @@ class Observer:
         def _fetch_loki(host: str):
             return self.loki.recent_logs(minutes=30, limit=100, host=host)
 
-        with ThreadPoolExecutor(max_workers=8) as pool:
+        with ThreadPoolExecutor(max_workers=9) as pool:
             z_fut = pool.submit(_fetch_zabbix)
             p_fut = pool.submit(self._prometheus)
+            chg_fut = pool.submit(collect_recent_changes, 30)
             loki_futs = {
                 server["name"]: pool.submit(_fetch_loki, server["name"])
                 for server in settings.servers.values()
@@ -184,6 +207,10 @@ class Observer:
                 evidence["collection_warnings"].append(f"Zabbix collection failed: {exc}")
 
             evidence["app_metrics"] = p_fut.result()
+            try:
+                evidence["recent_changes"] = chg_fut.result()
+            except Exception:
+                evidence["recent_changes"] = {}
             if "error" in evidence["app_metrics"]:
                 evidence["collection_warnings"].append(
                     f"Prometheus collection failed: {evidence['app_metrics']['error']}"

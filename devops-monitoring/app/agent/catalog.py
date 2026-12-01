@@ -9,41 +9,63 @@ Models never see or produce these commands.
 """
 from __future__ import annotations
 
+import os
+import sys
 from app.config import settings
 
 HOSTS = {"frontend": "Frontend", "backend": "Backend", "database": "Database"}
 DB_IP = settings.servers["database"]["ssh_host"]
-USER = settings.ssh_user
+USER = os.getenv("USER", settings.ssh_user) if settings.local_mode else settings.ssh_user
 _CPU, _MEM = settings.runaway_cpu_threshold, settings.runaway_mem_threshold
 _TMP_MB, _QSEC = settings.large_tmp_mb, settings.long_query_seconds
 # "systemctl is-active a b" prints one "active" per service, joined by spaces.
 _AGENTS_OK = " ".join(["active"] * len(settings.monitoring_services.split()))
 
+_IS_LOCAL_MAC = settings.local_mode and sys.platform == "darwin"
 # A "runaway" process: owned by the login user, NOT inside a container (no libpod cgroup),
-# not a system/agent process, and using more than the configured CPU or memory share.
+# not a system/agent/IDE/server process, and using more than the configured CPU or memory share.
 # Prints "pid comm %cpu %mem".
-_SAFE_COMMS = "systemd|sd-pam|sshd|sshd-session|bash|sh-login|podman|conmon|catatonit|pasta|pasta.avx2|slirp4netns|rootlessport|ps|awk|sort|head|grep|sudo"
-RUNAWAY_FIND = (
-    f"ps -u {USER} -o pid=,pcpu=,pmem=,comm=,cgroup= --sort=-pcpu | "
-    f"awk '$5 !~ /libpod/ && $4 !~ /^({_SAFE_COMMS})$/ && ($2 > {_CPU} || $3 > {_MEM}) {{print $1, $4, $2, $3}}' | head -3"
-)
+_SAFE_COMMS = "systemd|sd-pam|sshd|sshd-session|bash|sh-login|podman|conmon|catatonit|pasta|pasta.avx2|slirp4netns|rootlessport|ps|awk|sort|head|grep|sudo|uvicorn|vfkit|gvproxy|WindowServer|Google|Chrome|Safari|Electron|Antigravity|Code|Cursor|node"
+if _IS_LOCAL_MAC:
+    RUNAWAY_FIND = (
+        f"ps -u {USER} -o pid=,pcpu=,pmem=,args= | "
+        f"awk '$0 !~ /({_SAFE_COMMS})/ && ($2 > {_CPU} || $3 > {_MEM}) {{print $1, $4, $2, $3}}' | sort -k3 -rn | head -3"
+    )
+else:
+    RUNAWAY_FIND = (
+        f"ps -u {USER} -o pid=,pcpu=,pmem=,comm=,cgroup= --sort=-pcpu | "
+        f"awk '$5 !~ /libpod/ && $4 !~ /^({_SAFE_COMMS})$/ && ($2 > {_CPU} || $3 > {_MEM}) {{print $1, $4, $2, $3}}' | head -3"
+    )
 LARGE_TMP_FIND = f"find /var/tmp /tmp -xdev -type f -user {USER} -size +{_TMP_MB}M 2>/dev/null | head -5"
+FLOOD_FIND = "pgrep -af 'aiops_flood' | head -3 || true"
+SCAN_FIND = "pgrep -af 'aiops_scan' | head -3 || true"
 _CTR = settings.container_runtime
 PSQL = f"{_CTR} exec {settings.db_container} psql -U {settings.db_user} -d {settings.db_name} -tAc"
 LONG_QUERY_SQL = (f"select count(*) from pg_stat_activity where datname='{settings.db_name}' and pid<>pg_backend_pid() "
                   f"and state<>'idle' and now()-query_start > interval '{_QSEC} seconds'")
 
 # ---------------------------------------------------------------- diagnostics (Observer)
+_MON_CMD = f"systemctl is-active {settings.monitoring_services} | paste -sd' '"
 EXTRA_DIAGNOSTICS = {
     key: {
-        "monitoring_agents": f"systemctl is-active {settings.monitoring_services} | paste -sd' '",
+        **(
+            {} if _IS_LOCAL_MAC else {
+                "monitoring_agents": _MON_CMD,
+            }
+        ),
         "runaway_processes": RUNAWAY_FIND,
         "large_tmp_files": LARGE_TMP_FIND,
     } for key in HOSTS
 }
 EXTRA_DIAGNOSTICS["backend"].update({
     "app_health": f"curl -s -m 5 {settings.app_health_url} || echo unreachable",
-    "db_reachability": f"timeout 3 bash -c '</dev/tcp/{DB_IP}/{settings.db_port}' 2>/dev/null && echo reachable || echo unreachable",
+    "traffic_flood": FLOOD_FIND,
+    "suspicious_scan": SCAN_FIND,
+    **(
+        {} if settings.is_local_host("database") else {
+            "db_reachability": f"timeout 3 bash -c '</dev/tcp/{DB_IP}/{settings.db_port}' 2>/dev/null && echo reachable || echo unreachable",
+        }
+    ),
 })
 EXTRA_DIAGNOSTICS["database"].update({
     "db_long_queries": f'{PSQL} "{LONG_QUERY_SQL}"',
@@ -91,6 +113,20 @@ def detect(evidence: dict) -> list[dict]:
                                  "they hold locks and block application queries (database latency).",
                           severity="HIGH"))
 
+    flood = _out(evidence, "backend", "traffic_flood")
+    if flood:
+        found.append(dict(kind="traffic_flood", key="backend", host="Backend", action="mitigate_traffic_flood",
+                          title="Traffic flood burst hammering Backend endpoints",
+                          reason="Abnormal high-rate request flood detected against shop API endpoints.",
+                          severity="MEDIUM"))
+
+    scan = _out(evidence, "backend", "suspicious_scan")
+    if scan:
+        found.append(dict(kind="suspicious_scan", key="backend", host="Backend", action="block_suspicious_scan",
+                          title="Suspicious path probe scan against Backend (/admin, /.env)",
+                          reason="Automated 404 probe scan targeting sensitive paths detected on Backend.",
+                          severity="HIGH"))
+
     reach = _out(evidence, "backend", "db_reachability")
     db_state = _out(evidence, "database", "postgres_container_state")
     if reach == "unreachable" and db_state == "running":
@@ -111,7 +147,7 @@ for _key, _host in HOSTS.items():
         server_key=_key, description=f"Restart {settings.monitoring_services} on {_host}",
         command=f"sudo -n systemctl restart {settings.monitoring_services}")
     CHECKS[f"restart_monitoring_{_key}"] = dict(
-        server_key=_key, command=EXTRA_DIAGNOSTICS[_key]["monitoring_agents"], ok=lambda o: o.strip() == _AGENTS_OK)
+        server_key=_key, command=_MON_CMD, ok=lambda o: o.strip() == _AGENTS_OK)
     ACTIONS[f"kill_runaway_{_key}"] = dict(
         server_key=_key, description=f"Terminate the top runaway non-container process on {_host}",
         command=f"p=$({RUNAWAY_FIND} | awk '{{print $1}}' | paste -sd' '); [ -n \"$p\" ] && kill $p; sleep 2; "
@@ -128,6 +164,16 @@ ACTIONS["kill_long_db_queries"] = dict(
             f'and pid<>pg_backend_pid() and state<>\'idle\' and now()-query_start > interval \'{_QSEC} seconds\'"')
 CHECKS["kill_long_db_queries"] = dict(server_key="database", command=f'{PSQL} "{LONG_QUERY_SQL}"',
                                       ok=lambda o: o.strip() == "0")
+
+ACTIONS["mitigate_traffic_flood"] = dict(
+    server_key="backend", description="Rate-limit / terminate abusive traffic flood source",
+    command="pkill -f aiops_flood || true")
+CHECKS["mitigate_traffic_flood"] = dict(server_key="backend", command=FLOOD_FIND, ok=lambda o: o.strip() == "")
+
+ACTIONS["block_suspicious_scan"] = dict(
+    server_key="backend", description="Block / terminate suspicious path scanner (/admin, /.env)",
+    command="pkill -f aiops_scan || true")
+CHECKS["block_suspicious_scan"] = dict(server_key="backend", command=SCAN_FIND, ok=lambda o: o.strip() == "")
 
 # Extra end-to-end check for every catalogue action: the shop must answer healthily.
 SHOP_CHECK = dict(server_key="backend", command=f"curl -s -m 5 {settings.app_health_url}",

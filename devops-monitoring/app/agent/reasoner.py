@@ -8,6 +8,7 @@ from typing import Any
 import requests
 from app.config import settings
 from .models import AgentDiagnosis, AgentFinding
+from .redactor import redact_text
 from .rules import evaluate_tier0_rules
 
 
@@ -75,6 +76,7 @@ class OllamaReasoner:
                 for p in monitoring.get("problems", [])[:10] if isinstance(p, dict)
             ],
             "shop_app_metrics_last_2m": evidence.get("app_metrics", {}),
+            "recent_changes": evidence.get("recent_changes", {}),
             "hosts": {},
             "collection_warnings": evidence.get("collection_warnings", [])[:10],
         }
@@ -228,6 +230,7 @@ class OllamaReasoner:
         if not groq_key:
             return {}, "", {}
         groq_model = os.getenv("GROQ_MODEL", "llama-3.1-8b-instant")
+        safe_payload, _ = redact_text(payload_str)
         try:
             resp = requests.post(
                 "https://api.groq.com/openai/v1/chat/completions",
@@ -241,7 +244,7 @@ class OllamaReasoner:
                     "response_format": {"type": "json_object"},
                     "messages": [
                         {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": "Investigate this snapshot:\n" + payload_str},
+                        {"role": "user", "content": "Investigate this snapshot:\n" + safe_payload},
                     ],
                 },
                 timeout=30,

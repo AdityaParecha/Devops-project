@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import random
+import sys
 import threading
 import time
 import requests
@@ -46,13 +47,31 @@ KILL_LONG = (f'{CTR} exec {DB} psql -U {settings.db_user} -d {settings.db_name} 
 PART = f"sudo -n iptables -{{op}} OUTPUT -d {DB_IP} -p tcp --dport {settings.db_port} -j REJECT"
 
 # ---- bounded traffic generators against the shop's own endpoints ----
-FLOOD = ("nohup timeout 45 bash -c 'while :; do "
-         f'curl -s -o /dev/null \"{APP_URL}/api/products?x=aiops_flood\" & '
-         f'curl -s -o /dev/null \"{APP_URL}/api/orders?x=aiops_flood\" & '
-         "sleep 0.03; done' >/dev/null 2>&1 &")
-SCAN = ("nohup timeout 30 bash -c 'for p in /admin /.env /wp-login.php /api/secret "
-        "/phpmyadmin /api/users /backup.zip; do for i in $(seq 1 12); do "
-        f'curl -s -o /dev/null \"{APP_URL}$p?scan=aiops_scan\"; done; done\' >/dev/null 2>&1 &')
+FLOOD = ("nohup python3 -c \"import time,urllib.request; t=time.time()+45\\n"
+         "while time.time()<t:\\n"
+         " for p in ('/api/products','/api/orders'):\\n"
+         f"  try: urllib.request.urlopen('{APP_URL}'+p+'?x=aiops_flood',timeout=2).read()\\n"
+         "  except Exception: pass\\n"
+         " time.sleep(0.03)\" >/dev/null 2>&1 &")
+SCAN = ("nohup python3 -c \"import time,urllib.request\\n"
+        "for p in ('/admin','/.env','/wp-login.php','/api/secret','/phpmyadmin','/api/users','/backup.zip'):\\n"
+        " for _ in range(12):\\n"
+        f"  try: urllib.request.urlopen('{APP_URL}'+p+'?scan=aiops_scan',timeout=2).read()\\n"
+        "  except Exception: pass\\n"
+        " time.sleep(0.2)\" >/dev/null 2>&1 &")
+_IS_LOCAL_MAC = settings.local_mode and sys.platform == "darwin"
+DISK_FILL_CMD = (
+    f"python3 -c \"open('{FILL}','wb').truncate(250*1024*1024)\""
+    if _IS_LOCAL_MAC
+    else f"fallocate -l $(df --output=avail -B1 / | tail -1 | awk '{{print int($1*0.95)}}') {FILL}"
+)
+CPU_HOG_CMD = (
+    "for i in 1 2; do nohup python3 -c \"import time; t=time.time()+120; "
+    "exec('while time.time()<t: pass  # aiops_cpuhog')\" >/dev/null 2>&1 & done"
+    if _IS_LOCAL_MAC
+    else f"for i in 1 2; do nohup timeout 900 sh -c '{HOG}' >/dev/null 2>&1 & done"
+)
+CPU_HOG_RESTORE = "pkill -f 'aiops_cpuhog|do :; don\\[e\\]' || true"
 
 
 def _s(server, title, category, severity, desc, inject, restore, expect, icon, settle=5):
@@ -92,8 +111,7 @@ SCENARIOS: dict[str, dict] = {
     "backend_cpu_hog": _s(
         "backend", "Runaway CPU processes", "Resource", "HIGH",
         "Two busy-loop processes peg the backend CPU.",
-        f"for i in 1 2; do nohup timeout 900 sh -c '{HOG}' >/dev/null 2>&1 & done",
-        "pkill -f 'do :; don[e]' || true", "kill_runaway_backend", "▲", settle=60),
+        CPU_HOG_CMD, CPU_HOG_RESTORE, "kill_runaway_backend", "▲", settle=15),
     "backend_memory_hog": _s(
         "backend", "Runaway memory process", "Resource", "HIGH",
         "A process allocates ~550 MB, pressuring memory on the small instance.",
@@ -101,8 +119,7 @@ SCENARIOS: dict[str, dict] = {
     "backend_disk_full": _s(
         "backend", "Disk filled", "Resource", "HIGH",
         "A large temp file fills ~95% of the backend root disk.",
-        f"fallocate -l $(df --output=avail -B1 / | tail -1 | awk '{{print int($1*0.95)}}') {FILL}",
-        f"rm -f {FILL}", "clean_tmp_backend", "◳"),
+        DISK_FILL_CMD, f"rm -f {FILL}", "clean_tmp_backend", "◳"),
     "db_lock_contention": _s(
         "database", "Database lock contention", "Database", "HIGH",
         "An exclusive lock on the products table blocks shop queries.",
@@ -171,7 +188,7 @@ def restore(scenario_id: str) -> dict:
 def restore_all() -> dict:
     """Undo every scenario and bring the three tiers back in dependency order."""
     steps = [
-        ("backend", "pkill -f 'do :; don[e]' || true"),
+        ("backend", CPU_HOG_RESTORE),
         ("backend", f"rm -f {FILL}"),
         ("backend", "pkill -f 'aiops_memho[g]' || true"),
         ("backend", "pkill -f aiops_flood || true"),
@@ -277,4 +294,6 @@ def live_metrics() -> dict:
                 out[name] = val
     except Exception as exc:
         return {"error": f"{type(exc).__name__}: {exc}"}
+    if out.get("scrape_up") == 0.0:
+        out["error_ratio_5xx"] = 1.0
     return out
