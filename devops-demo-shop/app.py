@@ -1,6 +1,10 @@
 import logging, os, time
 from contextlib import contextmanager
 import psycopg
+try:
+    from psycopg_pool import ConnectionPool
+except ImportError:  # fallback if psycopg_pool is not installed
+    ConnectionPool = None
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
@@ -16,8 +20,17 @@ LAT = Histogram("app_http_request_duration_seconds","HTTP latency",["method","pa
 ORD = Counter("app_orders_created_total","Orders created")
 app = FastAPI(title="DevOps Demo Shop")
 
+_POOL = ConnectionPool(DB, min_size=1, max_size=10, kwargs={"connect_timeout": 3}, open=False) if ConnectionPool else None
+
+
 @contextmanager
 def db():
+    if _POOL is not None:
+        if not _POOL._opened:
+            _POOL.open(wait=True, timeout=5)
+        with _POOL.connection() as c:
+            yield c
+        return
     c=psycopg.connect(DB, connect_timeout=3)
     try:
         yield c; c.commit()
@@ -30,8 +43,9 @@ def init_db():
         c.execute("CREATE TABLE IF NOT EXISTS products(id SERIAL PRIMARY KEY,name TEXT NOT NULL,price NUMERIC(10,2) NOT NULL)")
         c.execute("CREATE TABLE IF NOT EXISTS orders(id SERIAL PRIMARY KEY,product_id INT REFERENCES products(id),quantity INT NOT NULL,total NUMERIC(10,2) NOT NULL,created_at TIMESTAMPTZ DEFAULT NOW())")
         if c.execute("SELECT COUNT(*) FROM products").fetchone()[0] == 0:
-            c.executemany("INSERT INTO products(name,price) VALUES(%s,%s)", [
-                ("Laptop Stand",2499),("Mechanical Keyboard",5999),("Wireless Mouse",1499),("USB-C Hub",1999)])
+            with c.cursor() as cur:
+                cur.executemany("INSERT INTO products(name,price) VALUES(%s,%s)", [
+                    ("Laptop Stand",2499),("Mechanical Keyboard",5999),("Wireless Mouse",1499),("USB-C Hub",1999)])
     log.info("database initialized")
 
 @app.on_event("startup")

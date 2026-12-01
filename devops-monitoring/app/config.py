@@ -62,11 +62,24 @@ class Settings:
 
     ollama_timeout: int = int(os.getenv("OLLAMA_TIMEOUT", "90"))
     laya_timeout: int = int(os.getenv("LAYA_TIMEOUT", "300"))
+    explain_t0_with_llm: bool = env_bool("EXPLAIN_T0_WITH_LLM", False)
+    watcher_enabled: bool = env_bool("WATCHER_ENABLED", True)
+    watcher_interval_seconds: int = int(os.getenv("WATCHER_INTERVAL_SECONDS", "12"))
+    auto_heal: bool = env_bool("AUTO_HEAL", False)
+    slack_webhook_url: str = os.getenv("SLACK_WEBHOOK_URL", "").strip()
+    discord_webhook_url: str = os.getenv("DISCORD_WEBHOOK_URL", "").strip()
+    public_base_url: str = os.getenv("PUBLIC_BASE_URL", "http://127.0.0.1:8001").rstrip("/")
+    agent_api_token: str = os.getenv("AGENT_API_TOKEN", "").strip()
 
-    # SSH
+    # SSH / Local execution mode
+    local_mode: bool = env_bool("LOCAL_MODE", False)
     ssh_user: str = os.getenv("SSH_USER", "ubuntu")
     ssh_password: str = os.getenv("SSH_PASSWORD", "")
     ssh_key_file: str = os.getenv("SSH_KEY_FILE", "")
+
+    def is_local_host(self, server_key: str) -> bool:
+        host = str(self.servers.get(server_key, {}).get("ssh_host", "")).strip()
+        return self.local_mode or host in {"127.0.0.1", "localhost", "::1", "100.x.x.x", ""}
 
     # Prometheus (shop metrics)
     prometheus_url: str = os.getenv(
@@ -76,6 +89,8 @@ class Settings:
 
     # Infrastructure names used inside diagnostic and remediation commands.
     # Defaults match the current AWS deployment; override per environment in .env.
+    container_runtime: str = os.getenv("CONTAINER_RUNTIME", "podman").strip() or "podman"
+    k8s_namespace: str = os.getenv("K8S_NAMESPACE", "aiops-shop").strip() or "aiops-shop"
     app_container: str = os.getenv("APP_CONTAINER", "devops-demo-app")
     db_container: str = os.getenv("DB_CONTAINER", "postgres")
     db_user: str = os.getenv("DB_USER", "devops")

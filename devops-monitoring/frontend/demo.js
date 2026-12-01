@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const state = { scenarios: [], filter: 'All', running: null, plans: [], busy: false, events: [], series: {} };
+const state = { scenarios: [], filter: 'All', running: null, plans: [], busy: false, events: [], series: {}, lastMetrics: null, beforeMetrics: null, watcherKey: null, watcherEnabled: true, autoHeal: false, lastAutoHealAt: null };
 
 /* ---------------- toast ---------------- */
 function toast(msg, type='info'){
@@ -110,27 +110,14 @@ function countdown(secs, title){
 
 async function investigateAndRender(sc){
   stage(2,[0,1]);
+  state.beforeMetrics = state.lastMetrics ? {...state.lastMetrics} : null;
   event('Agent collecting evidence and reasoning…','info');
   const data=await api('/api/agent/investigate',{method:'POST'});
-  state.plans=data.plans||[];
   const diag=data.diagnosis||{};
   const findings=diag.findings||[];
-  const actionable=state.plans.filter(p=>p.approval_required && p.action_id!=='manual_investigation');
-  stage(actionable.length?3:5,[0,1,2].concat(actionable.length?[]:[3,4,5]));
-
-  $('agentBody').innerHTML=`
-    <div class="diag">
-      <span class="st-chip">${esc(diag.status||data.agent_status||'ANALYZED')}</span>
-      <h3>${findings.length?`${findings.length} finding${findings.length>1?'s':''}`:'No service failure confirmed'}</h3>
-      <p>${esc(diag.summary||data.summary||'Investigation complete.')}</p>
-      ${findings.map(f=>`<div class="finding"><b>${esc(f.title)}</b>
-        <span class="sev ${esc((f.severity||'INFO'))}" style="float:right">${esc(f.severity||'INFO')}</span>
-        <p>${esc(f.summary)}</p>
-        <small>${esc((f.affected_hosts||[]).join(', ')||'host n/a')} · confidence ${Math.round((f.confidence||0)*100)}%</small></div>`).join('')}
-    </div>
-    <div id="planArea"></div>`;
-  renderPlans(sc);
+  renderDiagnosisView(diag.status||data.agent_status||'ANALYZED', diag.summary||data.summary, findings, data.plans||[], sc, data.correlation, data.recall);
   event(findings.length?`Diagnosis: ${findings[0].title}`:'Agent found no actionable fault.', findings.length?'warning':'info');
+  loadMemory();
 }
 
 function renderPlans(sc){
@@ -164,14 +151,22 @@ async function approve(planId, sc, btn){
     const r=await api(`/api/agent/plans/${encodeURIComponent(planId)}/approve`,{method:'POST',body:JSON.stringify({approved:true})});
     const ok=r.status==='RECOVERED';
     stage(5,[0,1,2,3,4,5], ok?null:5);
+    await loadMetrics();
+    const b=state.beforeMetrics, a=state.lastMetrics;
+    const fmtP95=v=>v==null?'—':`${Math.round(v*1000)}ms`;
+    const fmtErr=v=>v==null?'—':`${(v*100).toFixed(1)}%`;
+    const delta=(b&&a)?`<div style="color:var(--faint);font-size:12px;margin-top:3px">p95 latency: ${fmtP95(b.latency_p95_seconds)} → ${fmtP95(a.latency_p95_seconds)} · 5xx: ${fmtErr(b.error_ratio_5xx)} → ${fmtErr(a.error_ratio_5xx)}</div>`:'';
+    const mttrTxt = r.mttr_seconds != null ? ` · MTTR ${r.mttr_seconds}s` : '';
     const area=$('planArea');
     area.insertAdjacentHTML('beforeend',`
       <div class="banner ${ok?'good':'warn'}">
         <b>${ok?'✓ Recovery verified':'! Not fully verified'}</b>
-        ${esc(r.status)} · ${esc(r.execution?.description||r.execution?.action_id||'action attempted')}
+        ${esc(r.status)}${mttrTxt} · ${esc(r.execution?.description||r.execution?.action_id||'action attempted')}
         <div style="color:var(--faint);font-size:12px;margin-top:3px">verification: ${esc(r.verification?.status||'n/a')}</div>
+        ${delta}
       </div>
       <button class="btn ghost sm" id="restoreCur">↺ Restore ${esc(sc.title)}</button>`);
+    loadMemory();
     $('restoreCur').onclick=()=>restoreOne(sc.id);
     event(ok?'Remediation verified — shop healthy again.':`Remediation result: ${r.status}.`, ok?'success':'warning');
     toast(ok?'Recovered and verified.':'Finished; recovery not confirmed.', ok?'success':'error');
@@ -242,6 +237,7 @@ async function loadMetrics(){
   try{
     const d=await api('/api/demo/metrics');
     const m=d.metrics||{};
+    state.lastMetrics=m;
     const rps=m.requests_per_second, p95=m.latency_p95_seconds, err=m.error_ratio_5xx;
     $('m_rps').textContent=rps==null?'0.0':rps.toFixed(1);
     $('m_p95').innerHTML=p95==null?'—':(p95<1?`${Math.round(p95*1000)}<small> ms</small>`:`${p95.toFixed(2)}<small> s</small>`);
@@ -252,6 +248,12 @@ async function loadMetrics(){
     const healthy=d.shop_healthy;
     $('shopState').textContent=healthy?'Shop healthy':'Shop unhealthy';
     $('shopPill').className='pill'+(healthy?'':' bad');
+    if(d.load && $('loadSelect') && document.activeElement!==$('loadSelect')){
+      $('loadSelect').value=String(d.load.users||0);
+    }
+    if(d.load && $('loadStat')){
+      $('loadStat').textContent=`${d.load.users||0} active · ${d.load.requests||0} req`;
+    }
     drawCharts();
   }catch(e){ /* keep last values */ }
 }
@@ -310,10 +312,243 @@ async function initGrafana(){
   }catch(e){ [$('grafanaLink'),$('grafanaLink2'),$('grafanaLink3')].forEach(a=>a&&(a.style.display='none')); const f=$('grafanaFrame'); if(f) f.closest('.card').style.display='none'; }
 }
 
+/* ---------------- live comparison ---------------- */
+async function runCompare(){
+  const btn=$('compareBtn');
+  btn.disabled=true; btn.textContent='Comparing…';
+  $('compareBody').innerHTML='<div class="empty">Collecting live evidence once and running Rules (T0) + LLM (T1) side-by-side…</div>';
+  event('Running live Rules vs LLM comparison…','info');
+  try{
+    const data=await api('/api/agent/compare?modes=rules,llm',{method:'POST'});
+    $('compareNote').textContent=`Evidence collected in ${data.collect_ms} ms`;
+    const res=data.results||{};
+    const cols=Object.keys(res).map(k=>{
+      const r=res[k]||{};
+      const toks=(r.tokens?.prompt_eval_count||0)+(r.tokens?.eval_count||0);
+      const act=(r.plans||[]).find(p=>p.approval_required && p.action_id!=='manual_investigation');
+      return `<div class="plan" style="margin:0">
+        <h4>${esc(k.toUpperCase())} · <span class="st-chip">${esc(r.tier||'—')}</span></h4>
+        <div class="meta">
+          <span>Latency <b>${esc(r.duration_ms)} ms</b></span>
+          <span>Tokens <b>${toks}</b></span>
+          <span>Findings <b>${(r.findings||[]).length}</b></span>
+          <span>Action <code>${esc(act?act.action_id:'none')}</code></span>
+        </div>
+        <p style="margin-top:8px">${esc(r.summary||'—')}</p>
+      </div>`;
+    }).join('');
+    $('compareBody').innerHTML=`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px">${cols}</div>`;
+    event('Live Rules vs LLM comparison complete.','success');
+  }catch(e){
+    $('compareBody').innerHTML=`<div class="banner warn"><b>Comparison failed</b>${esc(e.message)}</div>`;
+    event(`Comparison failed: ${e.message}`,'critical');
+    toast(e.message,'error');
+  }finally{
+    btn.disabled=false; btn.textContent='⚖ Compare Rules vs LLM';
+  }
+}
+
+/* ---------------- 24/7 auto-watcher ---------------- */
+function renderDiagnosisView(titleLabel, summary, findings, plans, scObj, correlation=null, recall=null){
+  state.plans = plans || [];
+  const actionable = state.plans.filter(p=>p.approval_required && p.action_id!=='manual_investigation');
+  stage(actionable.length?3:5,[0,1,2].concat(actionable.length?[]:[3,4,5]));
+  const corrBadge = (correlation && correlation.suppressed_count > 0)
+    ? `<span class="st-chip" style="margin-left:6px;background:rgba(91,140,255,.18);color:#8fb2ff">Suppressed ${correlation.suppressed_count} cascading alert(s)</span>`
+    : '';
+  const recallHtml = (recall && recall.seen_before)
+    ? `<div class="banner good" style="margin:8px 0"><b>Hivemind Recall</b>Seen ${recall.seen_before}× before · ${recall.success_rate_pct}% recovered${recall.avg_mttr_seconds!=null?` · avg MTTR ${recall.avg_mttr_seconds}s`:''}${recall.recommended_action?` · best fix <code>${esc(recall.recommended_action)}</code>`:''}</div>`
+    : '';
+  $('agentBody').innerHTML=`
+    <div class="diag">
+      <span class="st-chip">${esc(titleLabel)}</span>${corrBadge}
+      <h3>${findings.length?`${findings.length} finding${findings.length>1?'s':''}`:'No service failure confirmed'}</h3>
+      <p>${esc(summary||'Investigation complete.')}</p>
+      ${recallHtml}
+      ${findings.map(f=>`<div class="finding"><b>${esc(f.title)}</b>
+        <span class="sev ${esc((f.severity||'INFO'))}" style="float:right">${esc(f.severity||'INFO')}</span>
+        <p>${esc(f.summary)}</p>
+        <small>${esc((f.affected_hosts||[]).join(', ')||'host n/a')} · confidence ${Math.round((f.confidence||0)*100)}%</small></div>`).join('')}
+    </div>
+    <div id="planArea"></div>`;
+  renderPlans(scObj || {id:'backend_stopped', title:'detected service'});
+}
+
+async function pollWatcher(){
+  try{
+    const w = await api('/api/agent/watcher');
+    state.watcherEnabled = !!w.enabled;
+    state.autoHeal = !!w.auto_heal;
+    const ahBtn = $('autoHealBtn');
+    if(ahBtn){
+      ahBtn.textContent = state.autoHeal ? '⚡ Auto-Heal: ON' : '⚡ Auto-Heal: OFF';
+      ahBtn.className = state.autoHeal ? 'btn good sm' : 'btn ghost sm';
+    }
+    if(w.last_auto_heal && w.last_auto_heal.at && w.last_auto_heal.at !== state.lastAutoHealAt){
+      state.lastAutoHealAt = w.last_auto_heal.at;
+      const h = w.last_auto_heal;
+      const ok = h.status === 'RECOVERED';
+      const msg = `Auto-Healed ${h.host || ''} via ${h.action_id} (${h.status}${h.mttr_seconds!=null?` · MTTR ${h.mttr_seconds}s`:''})`;
+      stage(5,[0,1,2,3,4,5], ok?null:5);
+      $('agentBody').innerHTML=`
+        <div class="banner ${ok?'good':'warn'}">
+          <b>${ok?'⚡ Auto-Healed & Verified':'! Auto-Heal attempted'}</b>
+          ${esc(h.action_id)} on <b>${esc(h.host||'service')}</b> · ${esc(h.status)}${h.mttr_seconds!=null?` · MTTR <b>${h.mttr_seconds}s</b>`:''}
+        </div>`;
+      event(msg, ok ? 'success' : 'warning');
+      toast(msg, ok ? 'success' : 'error');
+      loadMemory();
+    }
+    const btn = $('watcherBtn');
+    if(btn){
+      if(!w.enabled){
+        btn.textContent = '○ Watcher: OFF';
+        btn.className = 'btn ghost sm';
+      }else if(w.status === 'INCIDENT_DETECTED'){
+        btn.textContent = `⚠ Incident (${w.findings.length})`;
+        btn.className = 'btn danger sm';
+      }else{
+        btn.textContent = `● Watcher: ON (${w.interval_seconds}s)`;
+        btn.className = 'btn ghost sm';
+      }
+    }
+    if(w.enabled && w.status === 'INCIDENT_DETECTED' && !state.busy){
+      const key = w.incident_key || 'incident';
+      if(state.watcherKey !== key){
+        state.watcherKey = key;
+        state.beforeMetrics = state.lastMetrics ? {...state.lastMetrics} : null;
+        const firstTitle = w.findings?.[0]?.title || 'Incident detected';
+        renderDiagnosisView('AUTO-WATCHER', w.summary, w.findings||[], w.plans||[], null, w.correlation, w.recall);
+        event(`Auto-Watcher detected: ${firstTitle}`, 'critical');
+        toast(`⚠ Auto-Watcher: ${firstTitle}`, 'error');
+        loadMemory();
+      }
+    }else if(w.enabled && w.status === 'HEALTHY' && state.watcherKey !== null){
+      state.watcherKey = null;
+      event('Auto-Watcher: All systems healthy again.', 'success');
+      loadMemory();
+    }
+  }catch(e){ /* keep polling */ }
+}
+
+/* ---------------- memory & changes ---------------- */
+async function loadMemory(){
+  const el=$('memoryBody'); if(!el) return;
+  try{
+    const m=await api('/api/agent/memory?limit=8');
+    $('memNote').textContent=`${m.total_incidents} logged · ${m.suppressed_alerts_total} noise suppressed`;
+    const rows=(m.recent||[]).map(r=>`
+      <div class="logline" style="padding:8px 0">
+        <span class="m"></span>
+        <div>
+          <p><b>${esc(r.title)}</b> · <span class="st-chip">${esc(r.status)}</span>${r.mttr_seconds!=null?` · MTTR <b>${r.mttr_seconds}s</b>`:''}</p>
+          <small>${esc(r.source)} · action <code>${esc(r.action_id||'none')}</code> · ${esc(r.detected_at||'')}</small>
+        </div>
+      </div>`).join('');
+    el.innerHTML=`
+      <div class="meta" style="margin-bottom:10px">
+        <span>Total <b>${m.total_incidents}</b></span>
+        <span>Recovered <b>${m.recovered_incidents} (${m.recovery_rate_pct}%)</b></span>
+        <span>Avg MTTR <b>${m.avg_mttr_seconds!=null?m.avg_mttr_seconds+'s':'—'}</b></span>
+        <span>Noise Suppressed <b>${m.suppressed_alerts_total}</b></span>
+      </div>
+      <div class="stream" style="max-height:220px">${rows||'<div class="empty">No incidents recorded yet.</div>'}</div>`;
+  }catch(e){ el.innerHTML=`<div class="empty">Memory unavailable: ${esc(e.message)}</div>`; }
+}
+
+async function loadChanges(){
+  const el=$('changesBody'); if(!el) return;
+  try{
+    const [c, n] = await Promise.all([api('/api/agent/changes?window_minutes=30'), api('/api/agent/notify/status')]);
+    const commits=(c.git_recent_commits||[]).map(x=>`<div>• <code>${esc(x)}</code></div>`).join('')||'<div style="color:var(--faint)">No commits in last 30m</div>';
+    const edits=(c.recent_config_edits||[]).map(x=>`<div>• <code>${esc(x.file)}</code> (${x.modified_minutes_ago}m ago)</div>`).join('')||'<div style="color:var(--faint)">No config edits in last 30m</div>';
+    const ctrs=(c.containers||[]).slice(0,5).map(x=>`<div>• <b>${esc(x.name)}</b>: ${esc(x.status)}</div>`).join('')||'<div style="color:var(--faint)">No container telemetry</div>';
+    const hooks=`Slack: <b>${n.slack_configured?'Configured':'Not set'}</b> · Discord: <b>${n.discord_configured?'Configured':'Not set'}</b>`;
+    el.innerHTML=`
+      <div class="meta" style="margin-bottom:10px"><span>${hooks}</span></div>
+      <div style="font-size:12.5px;display:grid;gap:8px">
+        <div><b>Git commits (30m)</b>${commits}</div>
+        <div><b>Config / code edits (30m)</b>${edits}</div>
+        <div><b>Podman containers</b>${ctrs}</div>
+      </div>
+      <div id="webhookPreview"></div>`;
+  }catch(e){ el.innerHTML=`<div class="empty">Changes unavailable: ${esc(e.message)}</div>`; }
+}
+
 /* ---------------- boot ---------------- */
 $('restoreAllBtn').onclick=restoreAll;
+$('compareBtn').onclick=runCompare;
+if($('watcherBtn')){
+  $('watcherBtn').onclick=async()=>{
+    try{
+      const r=await api('/api/agent/watcher/toggle',{method:'POST',body:JSON.stringify({enabled:!state.watcherEnabled})});
+      state.watcherEnabled=!!r.enabled;
+      event(`24/7 Auto-Watcher ${r.enabled?'enabled':'paused'}.`,'info');
+      pollWatcher();
+    }catch(err){ toast(err.message,'error'); }
+  };
+}
+if($('autoHealBtn')){
+  $('autoHealBtn').onclick=async()=>{
+    try{
+      const r=await api('/api/agent/watcher/auto-heal',{method:'POST',body:JSON.stringify({enabled:!state.autoHeal})});
+      state.autoHeal=!!r.auto_heal;
+      event(`Autonomous Auto-Heal ${state.autoHeal?'ENABLED':'DISABLED'}.`, state.autoHeal?'warning':'info');
+      toast(`Auto-Heal ${state.autoHeal?'ON':'OFF'}`, state.autoHeal?'success':'info');
+      pollWatcher();
+    }catch(err){ toast(err.message,'error'); }
+  };
+}
+if($('loadSelect')){
+  $('loadSelect').onchange=async(e)=>{
+    const users=Number(e.target.value||0);
+    try{
+      const r=await api('/api/demo/load',{method:'POST',body:JSON.stringify({users})});
+      event(`Active virtual users set to ${r.users}.`,'info');
+      toast(`Active users: ${r.users}`,'success');
+    }catch(err){ toast(err.message,'error'); }
+  };
+}
+async function loadK8s(){
+  const el=$('k8sBody'); if(!el) return;
+  try{
+    const k=await api('/api/agent/k8s/status');
+    const p=k.hpa_policy||{};
+    $('k8sNote').textContent=k.cluster_connected?`Cluster connected · ns=${k.namespace}`:`Helm & HPA ready · runtime=${k.runtime_mode}`;
+    const podsHtml=(k.pods||[]).length
+      ?(k.pods||[]).map(pd=>`<span class="st-chip" style="margin-right:6px">${esc(pd.name)}: ${esc(pd.phase)}</span>`).join('')
+      :'<span style="color:var(--faint)">Local Podman active (run <code>kubectl apply -f infra/k8s/manifests/all-in-one.yaml</code> on a K8s cluster)</span>';
+    el.innerHTML=`
+      <div class="meta" style="margin-bottom:8px">
+        <span>HPA Range <b>${p.min_replicas}–${p.max_replicas} replicas</b></span>
+        <span>Target CPU <b>${p.target_cpu_pct}%</b></span>
+        <span>Target Mem <b>${p.target_memory_pct}%</b></span>
+        <span>Load-based Desired Replicas <b style="color:#8affc0">${p.recommended_replicas}</b></span>
+      </div>
+      <div style="font-size:12.5px"><b>Cluster / Pods:</b> ${podsHtml}</div>
+      <div style="font-size:12px;color:var(--faint);margin-top:6px">Helm: <code>${esc(k.helm_chart)}</code> · Manifests: <code>${esc(k.manifests)}</code></div>`;
+  }catch(e){ el.innerHTML=`<div class="empty">K8s status unavailable: ${esc(e.message)}</div>`; }
+}
+
+if($('testWebhookBtn')){
+  $('testWebhookBtn').onclick=async()=>{
+    try{
+      const r=await api('/api/agent/notify/test',{method:'POST'});
+      const dest=(r.delivered||[]).length?`Delivered to ${r.delivered.join(', ')}`:'No SLACK/DISCORD_WEBHOOK_URL set in .env (preview generated)';
+      const prevEl=$('webhookPreview');
+      if(prevEl && r.preview){
+        prevEl.innerHTML=`<pre style="white-space:pre-wrap;margin:8px 0 0;padding:10px;border-radius:10px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);font-size:12px">${esc(r.preview)}</pre>`;
+      }
+      event(`Webhook test: ${dest}`,'info');
+      toast(dest,'success');
+    }catch(err){ toast(err.message,'error'); }
+  };
+}
 loadScenarios().catch(e=>{$('scnNote').textContent='failed';toast(e.message,'error');});
-initGrafana(); loadMetrics(); loadHosts(); loadLogs();
+initGrafana(); loadMetrics(); loadHosts(); loadLogs(); pollWatcher(); loadMemory(); loadChanges(); loadK8s();
 setInterval(loadMetrics,2000);
 setInterval(loadHosts,2500);
 setInterval(loadLogs,3000);
+setInterval(pollWatcher,3000);
+setInterval(loadChanges,15000);
+setInterval(loadK8s,5000);

@@ -8,6 +8,7 @@ from typing import Any
 import requests
 from app.config import settings
 from .models import AgentDiagnosis, AgentFinding
+from .redactor import redact_text
 from .rules import evaluate_tier0_rules
 
 
@@ -17,6 +18,7 @@ class ReasonerError(RuntimeError):
 
 class OllamaReasoner:
     _APP, _DB, _NGINX = settings.app_container, settings.db_container, settings.nginx_service
+    _CTR = settings.container_runtime
     ALLOWED_COMMANDS = {
         "Frontend": [
             "hostname && uptime", "free -m", "df -h",
@@ -28,14 +30,14 @@ class OllamaReasoner:
         ],
         "Backend": [
             "hostname && uptime", "free -m", "df -h",
-            "docker inspect -f '{{.State.Status}}' " + _APP,
-            "docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}no-healthcheck{{end}}' " + _APP,
-            f"docker logs --tail 60 {_APP}", f"docker restart {_APP}",
+            f"{_CTR} inspect -f '{{{{.State.Status}}}}' " + _APP,
+            f"{_CTR} inspect -f '{{{{if .State.Health}}}}{{{{.State.Health.Status}}}}{{{{else}}}}no-healthcheck{{{{end}}}}' " + _APP,
+            f"{_CTR} logs --tail 60 {_APP}", f"{_CTR} restart {_APP}",
         ],
         "Database": [
             "hostname && uptime", "free -m", "df -h",
-            "docker inspect -f '{{.State.Status}}' " + _DB,
-            f"docker logs --tail 60 {_DB}", f"docker restart {_DB}",
+            f"{_CTR} inspect -f '{{{{.State.Status}}}}' " + _DB,
+            f"{_CTR} logs --tail 60 {_DB}", f"{_CTR} restart {_DB}",
         ],
     }
 
@@ -74,6 +76,7 @@ class OllamaReasoner:
                 for p in monitoring.get("problems", [])[:10] if isinstance(p, dict)
             ],
             "shop_app_metrics_last_2m": evidence.get("app_metrics", {}),
+            "recent_changes": evidence.get("recent_changes", {}),
             "hosts": {},
             "collection_warnings": evidence.get("collection_warnings", [])[:10],
         }
@@ -227,6 +230,7 @@ class OllamaReasoner:
         if not groq_key:
             return {}, "", {}
         groq_model = os.getenv("GROQ_MODEL", "llama-3.1-8b-instant")
+        safe_payload, _ = redact_text(payload_str)
         try:
             resp = requests.post(
                 "https://api.groq.com/openai/v1/chat/completions",
@@ -240,7 +244,7 @@ class OllamaReasoner:
                     "response_format": {"type": "json_object"},
                     "messages": [
                         {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": "Investigate this snapshot:\n" + payload_str},
+                        {"role": "user", "content": "Investigate this snapshot:\n" + safe_payload},
                     ],
                 },
                 timeout=30,
@@ -356,13 +360,20 @@ Use empty findings when no issue is supported. Confidence must be 0..1.
         # -------------------------------------------------------------------
         t0_findings = evaluate_tier0_rules(evidence)
         if t0_findings:
-            # T0 rules found confident cause; call Mistral only for explanation
-            explanation, tokens = self.explain_with_llm(t0_findings, payload_str)
+            if settings.explain_t0_with_llm:
+                # Optional: call Mistral for narrative explanation
+                explanation, tokens = self.explain_with_llm(t0_findings, payload_str)
+                model_label = f"{self.model} (Tier 0 rules + T1 explanation)"
+            else:
+                # Fast path: return deterministic summary immediately without blocking on Ollama
+                explanation = "; ".join(f"{f.title}: {f.summary}" for f in t0_findings)
+                tokens = {"prompt_eval_count": 0, "eval_count": 0, "total_duration": 0, "duration_seconds": 0.0}
+                model_label = "rules (Tier 0 fast path)"
             return AgentDiagnosis(
                 status="ANALYZED",
                 summary=explanation,
                 findings=t0_findings,
-                model=f"{self.model} (Tier 0 rules + T1 explanation)",
+                model=model_label,
                 tier="T0",
                 tokens=tokens,
                 warnings=warnings,
