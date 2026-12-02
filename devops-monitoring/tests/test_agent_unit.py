@@ -134,3 +134,60 @@ def test_ungrounded_model_findings_are_discarded(monkeypatch):
     d = r.analyze(evidence())
     assert d.findings == [] and "normal" in d.summary.lower()
     assert any("discarded" in w for w in d.warnings)
+
+
+# ---------------------------------------------------------------- SLO, post-mortem, audit trail
+def test_slo_budget_and_burn_rate(monkeypatch):
+    from app import slo
+    # 1 hour of probes (240) with 6 failures (90 s down); last hour and 5 min fully bad -> fast burn
+    values = {"count_over_time": 240, "[30d]": 1 - 6 / 240, "[5m]": 0.0, "[30m]": 0.5, "[1h]": 0.0, "[6h]": 0.99}
+    def fake_q(query):
+        if query.startswith("count_over_time"):
+            return values["count_over_time"]
+        return next(v for k, v in values.items() if k.startswith("[") and k in query)
+    monkeypatch.setattr(slo, "_q", fake_q)
+    s = slo.slo_status()
+    assert s["downtime_seconds"] == 90 and s["budget_seconds"] == 2592
+    assert s["budget_remaining_percent"] == round((1 - 90 / 2592) * 100, 1)
+    assert s["burn_rate"]["1h"] == 1000.0 and s["alert"] == "PAGE"
+
+
+def test_postmortem_uses_only_recorded_facts():
+    from app import postmortem
+    inc = {
+        "plan": {"title": "Demo application container is not running", "status": "RECOVERED", "affected_host": "Backend",
+                 "risk": "HIGH", "action_id": "restart_backend", "action_label": "Restart the shop container"},
+        "diagnosis": {"summary": "The shop container stopped.", "model": "mistral", "tier": "T1",
+                      "findings": [{"title": "Demo application container is not running", "severity": "HIGH",
+                                    "summary": "Container state is 'exited'."}]},
+        "execution": {"command": "docker restart devops-demo-app", "exit_code": 0},
+        "verification": {"status": "RECOVERED", "attempts": 1, "checks": {"shop_health": {"ok": True}}},
+        "fault": {"title": "Backend container stopped", "at": "2026-12-02T10:00:00+00:00"},
+        "detect_started_at": "2026-12-02T10:00:05+00:00", "detect_finished_at": "2026-12-02T10:00:12+00:00",
+        "approved_at": "2026-12-02T10:00:20+00:00", "resolved_at": "2026-12-02T10:00:26+00:00", "approved_by": "Aditya",
+    }
+    md = postmortem.build(inc)
+    assert "MTTR):** 26 s" in md and "Time to detect:** 12 s" in md
+    assert "approved by Aditya" in md and "docker restart devops-demo-app" in md
+    assert "health check and restart policy" in md  # follow-up for restart_backend
+
+
+def test_audit_trail_records_and_returns_newest_first(tmp_path, monkeypatch):
+    from app import audit
+    monkeypatch.setattr(audit, "DB_PATH", tmp_path / "a.db")
+    audit.record("Aditya", "dashboard", "inject fault: Backend container stopped", "backend", "OK")
+    audit.record("Aditya", "dashboard", "approve restart_backend", "Backend", "RECOVERED")
+    rows = audit.recent()
+    assert [r["action"] for r in rows] == ["approve restart_backend", "inject fault: Backend container stopped"]
+    assert rows[0]["operator"] == "Aditya" and rows[0]["result"] == "RECOVERED"
+
+
+def test_load_simulator_is_bounded_and_stoppable(monkeypatch):
+    from app import load
+    calls = []
+    monkeypatch.setattr(load.requests.Session, "get", lambda self, url, timeout: calls.append(url) or type("R", (), {"status_code": 200})())
+    monkeypatch.setattr(load.requests.Session, "post", lambda self, url, json, timeout: calls.append(url) or type("R", (), {"status_code": 200})())
+    s = load.set_users(999)  # capped
+    assert s["users"] == load.MAX_USERS and 0 < s["seconds_left"] <= load.MAX_MINUTES * 60
+    assert load.set_users(0)["users"] == 0
+    assert all(u.startswith(load.settings.shop_url) for u in calls)  # only ever the shop, through nginx

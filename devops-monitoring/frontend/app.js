@@ -4,8 +4,16 @@ const state = {scenarios: [], running: null, busy: false, plans: [], events: []}
 const HOSTS = [['frontend','Frontend','Nginx · web tier'], ['backend','Backend','FastAPI · app tier'], ['database','Database','PostgreSQL · data tier']];
 
 /* ---------------- helpers ---------------- */
+const operator = () => $('operator').value.trim();
+function needOperator() {
+  if (operator()) return true;
+  $('operator').classList.add('need'); $('operator').focus();
+  toast('Enter your name (top right) so the audit trail knows who did this.', 'error');
+  return false;
+}
 async function api(url, method = 'GET') {
-  const r = await fetch(url, {method, cache: 'no-store', headers: {'Content-Type': 'application/json'},
+  const r = await fetch(url, {method, cache: 'no-store',
+    headers: {'Content-Type': 'application/json', 'X-Operator': method === 'POST' ? operator() : ''},
     body: method === 'POST' && url.includes('/approve') ? JSON.stringify({approved: true}) : undefined});
   const body = await r.json().catch(() => ({detail: r.statusText}));
   if (!r.ok) throw new Error(body.detail || `HTTP ${r.status}`);
@@ -28,6 +36,7 @@ function stage(active, done = [], fail = null) {
   });
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const dur = s => s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${(s / 3600).toFixed(1)} h`;
 
 /* ---------------- status + header ---------------- */
 async function loadStatus() {
@@ -35,7 +44,7 @@ async function loadStatus() {
     const s = await api('/api/status');
     const chip = (ok, label) => `<span class="chip ${ok ? 'ok' : 'bad'}"><i></i>${esc(label)}</span>`;
     $('chips').innerHTML = chip(s.zabbix, 'Zabbix') + chip(s.loki, 'Loki') + chip(s.prometheus, 'Prometheus')
-      + chip(s.mistral, `Mistral (T1)`) + chip(s.groq, s.groq ? `Groq (T2)` : 'Groq off');
+      + chip(s.mistral, 'Mistral (T1)') + chip(s.groq, s.groq ? 'Groq (T2)' : 'Groq off');
     $('shopLink').href = s.shop_url;
     [$('grafanaLink'), $('grafanaLink2')].forEach(a => a.href = s.grafana_url);
     if (!$('grafanaFrame').src && /\/d\//.test(s.grafana_url)) $('grafanaFrame').src = s.grafana_url + '?kiosk&theme=dark&refresh=30s';
@@ -57,7 +66,7 @@ async function loadServers() {
       const cpu = v('cpu_utilization'); peak = Math.max(peak, cpu || 0); push(name, cpu);
       const stressed = cpu > 85 || v('memory_utilization') > 90 || v('disk_utilization') > 90;
       const label = s.status !== 'HEALTHY' ? (s.status || 'UNKNOWN') : stressed ? 'UNDER STRESS' : 'HEALTHY';
-      const meter = (label, x) => `<div class="meter"><span class="muted">${label}</span>
+      const meter = (lbl, x) => `<div class="meter"><span class="muted">${lbl}</span>
         <div class="bar"><i class="${x > 85 ? 'hot' : ''}" style="width:${Math.min(100, x || 0)}%"></i></div>
         <b>${x == null ? '—' : x.toFixed(1) + '%'}</b></div>`;
       return `<div class="card server"><div class="server-top"><div><h3>${name}</h3><span class="note">${role}</span></div>
@@ -121,6 +130,67 @@ async function loadLogs() {
   } catch (e) { $('logs').innerHTML = `<div class="empty">Loki unreachable: ${esc(e.message)}</div>`; }
 }
 
+/* ---------------- SLO, post-mortems, audit trail ---------------- */
+async function loadSlo() {
+  try {
+    const s = await api('/api/slo');
+    if (s.error) { $('sloNote').textContent = s.error; return; }
+    const avail = s.availability_percent, left = s.budget_remaining_percent, b = s.burn_rate;
+    const cls = (bad, warn) => bad ? 'bad' : warn ? 'warn' : 'good';
+    $('slo_avail').textContent = avail.toFixed(3) + '%';
+    $('slo_avail').className = 'v ' + cls(avail < 99.9, avail < 99.95);
+    $('slo_budget').textContent = left.toFixed(1) + '%';
+    $('slo_budget').className = 'v ' + cls(left < 25, left < 60);
+    $('slo_bar').style.width = Math.max(0, Math.min(100, left)) + '%';
+    $('slo_bar').className = left < 25 ? 'hot' : '';
+    $('slo_down').textContent = `${dur(s.downtime_seconds)} down of ${dur(s.budget_seconds)} allowed`;
+    $('slo_burn').textContent = `${b['1h'] ?? 0}× / ${b['5m'] ?? 0}×`;
+    $('slo_burn').className = 'v ' + cls((b['1h'] ?? 0) > 14.4, (b['1h'] ?? 0) > 1);
+    $('slo_alert').textContent = s.alert === 'PAGE' ? '🔴 PAGE' : s.alert === 'WARN' ? '🟠 WARN' : '🟢 OK';
+    $('sloNote').textContent = `measured over ${dur(s.measured_seconds)} so far (probe every 15 s through nginx)`;
+  } catch (e) { $('sloNote').textContent = 'SLO unavailable: ' + e.message; }
+}
+async function loadReports() {
+  try {
+    const rows = (await api('/api/postmortems')).postmortems;
+    if (rows.length) $('postmortems').innerHTML = rows.map(r => `<div class="entry"><div>
+        <b>${esc(r.title)}</b><br><small>${new Date(r.resolved_at).toLocaleString()} · approved by ${esc(r.approved_by)}</small></div>
+        <div><span class="res ${r.status === 'RECOVERED' ? 'good' : 'bad'}">${esc(r.status)}</span><br>
+        <a href="/api/postmortems/${r.id}">📄 download</a></div></div>`).join('');
+  } catch (e) { /* keep last */ }
+}
+async function loadAudit() {
+  try {
+    const rows = (await api('/api/audit?limit=40')).entries;
+    if (rows.length) $('audit').innerHTML = rows.map(r => `<div class="entry"><div>
+        <b>${esc(r.operator)}</b> ${esc(r.action)}${r.target ? ` → ${esc(r.target)}` : ''}<br>
+        <small>${new Date(r.at).toLocaleTimeString()} · ${esc(r.source)}${r.detail ? ' · ' + esc(r.detail.slice(0, 90)) : ''}</small></div>
+        <span class="res ${/RECOVERED|OK|healthy|T0|T1|T2/.test(r.result) ? 'good' : 'bad'}">${esc(r.result)}</span></div>`).join('');
+  } catch (e) { /* keep last */ }
+}
+const refreshRecords = () => { loadReports(); loadAudit(); };
+
+/* ---------------- user load simulator ---------------- */
+function showLoad(s) {
+  $('ld_users').textContent = s.users;
+  $('ld_rps').textContent = s.rps.toFixed(1);
+  $('ld_req').textContent = s.requests.toLocaleString();
+  $('ld_err').textContent = s.errors; $('ld_err').className = 'v' + (s.errors ? ' bad' : '');
+  $('ld_left').textContent = s.users ? `${Math.floor(s.seconds_left / 60)}:${String(s.seconds_left % 60).padStart(2, '0')}` : '—';
+  document.querySelectorAll('[data-users]').forEach(b => b.classList.toggle('on', +b.dataset.users === s.users && s.users > 0));
+}
+async function loadLoad() { try { showLoad(await api('/api/load')); } catch (e) { /* keep last */ } }
+async function setLoad(users) {
+  if (!needOperator()) return;
+  try {
+    showLoad(await api(`/api/load?users=${users}`, 'POST'));
+    event(users ? `${operator()} started ${users} simulated users.` : `${operator()} stopped the user load.`, 'warning');
+    toast(users ? `${users} virtual shoppers are browsing the shop.` : 'User load stopped.', 'success');
+    loadAudit();
+  } catch (e) { toast(e.message, 'error'); }
+}
+document.querySelectorAll('[data-users]').forEach(b => b.onclick = () => setLoad(+b.dataset.users));
+
 /* ---------------- scenarios ---------------- */
 function renderScenarios() {
   $('scenarios').innerHTML = state.scenarios.map(s => `
@@ -135,13 +205,16 @@ function renderScenarios() {
   document.querySelectorAll('[data-restore]').forEach(b => b.onclick = () => restore(b.dataset.restore));
   $('investigateBtn').disabled = $('restoreAll').disabled = state.busy;
 }
-function setBusy(on, id = state.running) { state.busy = on; state.running = id; renderScenarios(); }
+function setBusy(on, id = state.running) {
+  state.busy = on; state.running = id; renderScenarios();
+  if (!on) refreshRecords();
+}
 
 async function launch(id) {
-  if (state.busy) return;
+  if (state.busy || !needOperator()) return;
   const s = state.scenarios.find(x => x.id === id);
   setBusy(true, id); stage(0);
-  event(`Launching scenario: ${s.title}`, 'warning');
+  event(`${operator()} launched scenario: ${s.title}`, 'warning');
   $('agent').innerHTML = `<div class="empty">Injecting <b>${esc(s.title)}</b> on ${esc(s.server)}…</div>`;
   try {
     const inj = await api(`/api/scenarios/${id}/inject`, 'POST');
@@ -151,7 +224,7 @@ async function launch(id) {
       $('agent').innerHTML = `<div class="empty">Fault injected. Letting monitoring see it, investigating in <span class="countdown">${n}s</span>…</div>`;
       await sleep(1000);
     }
-    await investigate();
+    await investigate(true);
   } catch (e) {
     stage(0, [], 0);
     $('agent').innerHTML = `<div class="banner warn"><b>Launch failed.</b> ${esc(e.message)}</div>`;
@@ -159,11 +232,12 @@ async function launch(id) {
   } finally { setBusy(false); }
 }
 
-async function investigate() {
-  const wasBusy = state.busy; if (!wasBusy) setBusy(true, null);
+async function investigate(fromLaunch = false) {
+  if (!fromLaunch && (state.busy || !needOperator())) return;
+  if (!fromLaunch) setBusy(true, null);
   stage(1, [0]);
   event('Agent collecting evidence over SSH, Prometheus, Zabbix and Loki…');
-  $('agent').innerHTML = '<div class="empty">Observing all three servers and reasoning… (usually 20–40 s)</div>';
+  $('agent').innerHTML = '<div class="empty">Observing all three servers and reasoning… (usually 10–40 s)</div>';
   try {
     const d = await api('/api/agent/investigate', 'POST');
     const diag = d.diagnosis || {}, findings = diag.findings || [];
@@ -189,24 +263,25 @@ async function investigate() {
     stage(1, [0], 1);
     $('agent').innerHTML = `<div class="banner warn"><b>Investigation failed.</b> ${esc(e.message)}</div>`;
     event(`Investigation failed: ${e.message}`, 'critical');
-  } finally { if (!wasBusy) setBusy(false); }
+  } finally { if (!fromLaunch) setBusy(false); }
 }
 
 async function approve(planId, btn) {
-  if (state.busy) return;
+  if (state.busy || !needOperator()) return;
   setBusy(true);
   btn.disabled = true; btn.textContent = 'Fixing and verifying…';
   stage(5, [0, 1, 2, 3, 4]);
   const plan = state.plans.find(p => p.plan_id === planId);
-  event(`You approved ${plan.action_id} on ${plan.affected_host}.`, 'warning');
+  event(`${operator()} approved ${plan.action_id} on ${plan.affected_host}.`, 'warning');
   try {
     const r = await api(`/api/agent/plans/${planId}/approve`, 'POST');
     const ok = r.status === 'RECOVERED';
     stage(5, ok ? [0, 1, 2, 3, 4, 5] : [0, 1, 2, 3, 4], ok ? null : 5);
     $('result').innerHTML = `<div class="banner ${ok ? 'good' : 'warn'}"><b>${ok ? '✓ Fixed and verified' : '! Not verified'}</b>
-      ${esc(r.execution?.description || '')} · checked ${r.verification?.attempts ?? 0}×, shop health ${ok ? 'OK' : 'not OK yet'}.</div>`;
+      ${esc(r.execution?.description || '')} · checked ${r.verification?.attempts ?? 0}×, shop health ${ok ? 'OK' : 'not OK yet'}.
+      ${r.postmortem_url ? `<div style="margin-top:8px"><a class="btn sm" href="${r.postmortem_url}">📄 Download post-mortem</a></div>` : ''}</div>`;
     btn.remove();
-    event(ok ? 'Recovery verified: the shop is healthy again.' : `Result: ${r.status}.`, ok ? 'info' : 'critical');
+    event(ok ? 'Recovery verified: the shop is healthy again. Post-mortem written.' : `Result: ${r.status}.`, ok ? 'info' : 'critical');
     toast(ok ? 'Fixed and verified.' : 'Action ran, but recovery is not verified.', ok ? 'success' : 'error');
     state.running = null;
   } catch (e) {
@@ -216,7 +291,7 @@ async function approve(planId, btn) {
 }
 
 async function restore(id) {
-  if (state.busy) return;
+  if (state.busy || !needOperator()) return;
   setBusy(true);
   try { await api(`/api/scenarios/${id}/restore`, 'POST'); event('Scenario undone.'); toast('Undone.', 'success'); }
   catch (e) { toast(e.message, 'error'); }
@@ -224,7 +299,7 @@ async function restore(id) {
 }
 
 async function restoreAll() {
-  if (state.busy) return;
+  if (state.busy || !needOperator()) return;
   setBusy(true);
   $('restoreAll').textContent = 'Restoring…';
   event('Restoring every tier (database → backend → nginx)…', 'warning');
@@ -237,11 +312,16 @@ async function restoreAll() {
 }
 
 /* ---------------- boot ---------------- */
+try { $('operator').value = localStorage.getItem('operator') || ''; } catch (e) {}
+$('operator').oninput = () => { $('operator').classList.remove('need'); try { localStorage.setItem('operator', operator()); } catch (e) {} };
 $('investigateBtn').onclick = () => investigate();
 $('restoreAll').onclick = restoreAll;
 api('/api/scenarios').then(d => { state.scenarios = d.scenarios; renderScenarios(); });
-loadStatus(); loadServers(); loadMetrics(); loadLogs();
+loadStatus(); loadServers(); loadMetrics(); loadLogs(); loadSlo(); refreshRecords(); loadLoad();
+setInterval(loadLoad, 2000);
 setInterval(loadMetrics, 3000);
 setInterval(loadServers, 10000);
 setInterval(loadLogs, 5000);
+setInterval(loadSlo, 15000);
+setInterval(refreshRecords, 10000);
 setInterval(loadStatus, 30000);

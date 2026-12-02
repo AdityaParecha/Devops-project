@@ -8,11 +8,12 @@ from pathlib import Path
 import requests
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from app import scenarios
+from app import audit, load, scenarios
+from app.slo import slo_status
 from app.agent import DevOpsAgent
 from app.agent.service import AgentBusy
 from app.agent.observer import prometheus_metrics
@@ -159,19 +160,41 @@ def list_scenarios():
     return {"scenarios": scenarios.list_scenarios()}
 
 
+# ---------------------------------------------------------------- who is acting (for the audit trail)
+class Actor(BaseModel):
+    name: str
+    source: str
+
+
+def actor(request: Request, x_operator: str = Header(default="")) -> Actor:
+    name = re.sub(r"[^\w .@-]", "", x_operator).strip()[:40] or "unknown"
+    host = request.client.host if request.client else "?"
+    return Actor(name=name, source="dashboard" if host in {"127.0.0.1", "::1"} else f"remote {host}")
+
+
+# The demo scenario injected most recently; it becomes the fault start in the next post-mortem.
+last_fault: dict | None = None
+FAULT_MAX_AGE_S = 20 * 60
+
+
 # ---------------------------------------------------------------- agent
 class Approval(BaseModel):
     approved: bool
 
 
 @app.post("/api/agent/investigate", dependencies=ACTION)
-def investigate(mode: str | None = None, context: str | None = None):
+def investigate(mode: str | None = None, context: str | None = None, who: Actor = Depends(actor)):
     try:
-        return agent.investigate(mode=mode, context=context)
+        result = agent.investigate(mode=mode, context=context)
     except AgentBusy as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     except Exception as exc:
+        audit.record(who.name, who.source, "investigate", result="FAILED", detail=str(exc))
         raise HTTPException(status_code=500, detail=f"Investigation failed: {exc}")
+    proposed = [p["action_id"] for p in result["plans"] if p["approval_required"]]
+    audit.record(who.name, who.source, "investigate", result=result["tier"],
+                 detail=f"findings: {[f['title'] for f in result['diagnosis']['findings']]}; proposed: {proposed}")
+    return result
 
 
 @app.get("/api/agent/plans/{plan_id}")
@@ -183,15 +206,64 @@ def get_plan(plan_id: str):
 
 
 @app.post("/api/agent/plans/{plan_id}/approve", dependencies=ACTION)
-def approve(plan_id: str, body: Approval):
+def approve(plan_id: str, body: Approval, who: Actor = Depends(actor)):
+    global last_fault
     if body.approved is not True:
         raise HTTPException(status_code=400, detail="Set approved=true to authorize this plan.")
+    fault = last_fault
+    if fault and (datetime.now(timezone.utc) - datetime.fromisoformat(fault["at"])).total_seconds() > FAULT_MAX_AGE_S:
+        fault = None
     try:
-        return agent.execute_approved_plan(plan_id, approved=True)
+        result = agent.execute_approved_plan(plan_id, approved=True, operator=who.name, fault=fault)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
+    ex = result["execution"]
+    audit.record(who.name, who.source, f"approve {ex.get('action_id', '?')}", target=ex.get("host", ""),
+                 result=result["status"], detail=f"exit {ex.get('exit_code')}; post-mortem {result['postmortem_url']}")
+    if result["status"] == "RECOVERED":
+        last_fault = None
+    return result
+
+
+# ---------------------------------------------------------------- SLO, post-mortems, audit trail
+@app.get("/api/slo")
+def slo():
+    return slo_status()
+
+
+@app.get("/api/postmortems")
+def list_postmortems():
+    return {"postmortems": agent.postmortems()}
+
+
+@app.get("/api/postmortems/{plan_id}")
+def get_postmortem(plan_id: str):
+    record = agent.get_plan(plan_id)
+    if not record or not record.get("postmortem"):
+        raise HTTPException(status_code=404, detail="No post-mortem for this incident.")
+    return PlainTextResponse(record["postmortem"], media_type="text/markdown",
+                             headers={"Content-Disposition": f'attachment; filename="postmortem-{plan_id[:8]}.md"'})
+
+
+@app.get("/api/audit")
+def audit_log(limit: int = Query(30, ge=1, le=500)):
+    return {"entries": audit.recent(limit)}
+
+
+# ---------------------------------------------------------------- user load simulator
+@app.get("/api/load")
+def load_status():
+    return load.status()
+
+
+@app.post("/api/load", dependencies=ACTION)
+def set_load(users: int = Query(..., ge=0, le=load.MAX_USERS), who: Actor = Depends(actor)):
+    result = load.set_users(users)
+    audit.record(who.name, who.source, f"set user load to {users}", target="shop (via nginx)",
+                 result="OK", detail=f"auto-stops after {load.MAX_MINUTES} min" if users else "load stopped")
+    return result
 
 
 # ---------------------------------------------------------------- demo scenarios
@@ -202,15 +274,34 @@ def _scenario(scenario_id: str) -> str:
 
 
 @app.post("/api/scenarios/restore-all", dependencies=ACTION)
-def restore_all():
-    return scenarios.restore_all()
+def restore_all(who: Actor = Depends(actor)):
+    global last_fault
+    result = scenarios.restore_all()
+    last_fault = None
+    audit.record(who.name, who.source, "restore everything", target="all servers",
+                 result="shop healthy" if result["shop_healthy"] else "shop not healthy yet")
+    return result
 
 
 @app.post("/api/scenarios/{scenario_id}/inject", dependencies=ACTION)
-def inject(scenario_id: str):
-    return scenarios.inject(_scenario(scenario_id))
+def inject(scenario_id: str, who: Actor = Depends(actor)):
+    global last_fault
+    s = scenarios.SCENARIOS[_scenario(scenario_id)]
+    result = scenarios.inject(scenario_id)
+    if result["ok"]:
+        last_fault = {"scenario": scenario_id, "title": s["title"],
+                      "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    audit.record(who.name, who.source, f"inject fault: {s['title']}", target=s["server"],
+                 result="OK" if result["ok"] else "FAILED", detail="" if result["ok"] else result.get("error", ""))
+    return result
 
 
 @app.post("/api/scenarios/{scenario_id}/restore", dependencies=ACTION)
-def restore(scenario_id: str):
-    return scenarios.restore(_scenario(scenario_id))
+def restore(scenario_id: str, who: Actor = Depends(actor)):
+    global last_fault
+    s = scenarios.SCENARIOS[_scenario(scenario_id)]
+    result = scenarios.restore(scenario_id)
+    last_fault = None
+    audit.record(who.name, who.source, f"undo fault: {s['title']}", target=s["server"],
+                 result="OK" if result["ok"] else "FAILED")
+    return result

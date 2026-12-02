@@ -106,3 +106,29 @@ iframe{width:100%;height:560px;border:0;border-radius:0 0 14px 14px;background:v
 .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(20px);background:var(--panel2);
   border:1px solid var(--line);padding:11px 18px;border-radius:10px;opacity:0;pointer-events:none;transition:.25s;font-size:14px;z-index:50}
 .toast.show{opacity:1;transform:translateX(-50%)}.toast.error{border-color:var(--bad)}.toast.success{border-color:var(--good)}
+
+/* operator, SLO, reports, audit */
+.operator{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--muted)}
+.operator input{background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:6px 9px;width:130px;font:inherit}
+.operator input.need{border-color:var(--bad)}
+.slo-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}
+@media(max-width:900px){.slo-grid{grid-template-columns:1fr 1fr}}
+.slo .k{font-size:12px;letter-spacing:1px;text-transform:uppercase;color:var(--muted)}
+.slo .v{font-size:28px;font-weight:800;margin:2px 0 4px}
+.slo .v.good{color:var(--good)}.slo .v.warn{color:var(--warn)}.slo .v.bad{color:var(--bad)}
+.slo .bar{margin:2px 0 5px}
+.stream.short{height:220px}
+.entry{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;border-bottom:1px solid var(--line);padding:0 0 7px}
+.entry small{color:var(--faint)}
+.entry .res{font-size:12px;font-weight:700;white-space:nowrap}
+.res.good{color:var(--good)}.res.bad{color:var(--bad)}
+
+/* user load simulator */
+.load{display:flex;gap:24px;align-items:center;flex-wrap:wrap}
+.load-btns{display:flex;gap:8px;flex-wrap:wrap}
+.load-btns .btn.on{background:linear-gradient(180deg,var(--accent),#3f6fe0);border-color:transparent}
+.load-stats{display:grid;grid-template-columns:repeat(5,minmax(90px,1fr));gap:16px;flex:1}
+@media(max-width:800px){.load-stats{grid-template-columns:repeat(3,1fr)}}
+.load-stats .k{font-size:11.5px;letter-spacing:1px;text-transform:uppercase;color:var(--muted)}
+.load-stats .v{font-size:24px;font-weight:800}
+.load-stats .v.bad{color:var(--bad)}

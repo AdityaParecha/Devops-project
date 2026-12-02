@@ -1,0 +1,8 @@
+# "Good" = the shop answers through nginx within 5 s with HTTP 200 and a healthy database.
+modules:
+  shop_healthy:
+    prober: http
+    timeout: 5s
+    http:
+      valid_status_codes: [200]
+      fail_if_body_not_matches_regexp: ['"database":"healthy"']

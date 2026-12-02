@@ -6,11 +6,16 @@ from datetime import datetime, timezone
 from threading import Lock, RLock
 from typing import Any, Callable
 
+from app import postmortem
 from .executor import Executor
 from .observer import Observer
 from .planner import Planner
 from .reasoner import OllamaReasoner
 from .verifier import Verifier
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 class AgentBusy(RuntimeError):
@@ -31,18 +36,21 @@ class DevOpsAgent:
     def investigate(self, mode: str | None = None, context: str | None = None) -> dict:
         if not self._investigating.acquire(blocking=False):
             raise AgentBusy("An investigation is already running; wait for it to finish.")
+        started = _now()
         try:
             evidence = self.observer.collect()
             diagnosis = self.reasoner.analyze(evidence, mode=mode, context=context)
             plans = self.planner.create_plans(diagnosis, evidence)
         finally:
             self._investigating.release()
+        finished = _now()
         with self._lock:
             for plan in plans:
                 self._plans[plan.plan_id] = {"plan": plan.to_dict(), "diagnosis": diagnosis.to_dict(),
-                                             "execution": None, "verification": None}
+                                             "execution": None, "verification": None,
+                                             "detect_started_at": started, "detect_finished_at": finished}
         return {
-            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "generated_at": finished,
             "agent_status": diagnosis.status,
             "summary": diagnosis.summary,
             "tier": diagnosis.tier,
@@ -60,7 +68,10 @@ class DevOpsAgent:
             item = self._plans.get(plan_id)
             return dict(item) if item else None
 
-    def execute_approved_plan(self, plan_id: str, approved: bool) -> dict:
+    def execute_approved_plan(self, plan_id: str, approved: bool, operator: str = "unknown",
+                              fault: dict | None = None) -> dict:
+        """Run the approved action, verify it, and write a post-mortem. `fault` is the demo scenario that was
+        injected before this incident (if any), used only for the timeline."""
         if approved is not True:
             raise ValueError("Explicit human approval is required.")
         with self._lock:
@@ -71,6 +82,7 @@ class DevOpsAgent:
             if plan["status"] != "AWAITING_APPROVAL" or not plan["approval_required"]:
                 raise ValueError("This plan is not awaiting approval.")
             plan["status"] = "EXECUTING"
+            record.update(approved_at=_now(), approved_by=operator, fault=fault)
 
         try:
             execution = self.executor.execute(plan["action_id"], approved=True, target_host=plan["affected_host"])
@@ -84,5 +96,15 @@ class DevOpsAgent:
 
         with self._lock:
             plan["status"] = status
-            record["execution"], record["verification"] = execution, verification
-        return {"plan_id": plan_id, "status": status, "execution": execution, "verification": verification}
+            record.update(execution=execution, verification=verification, resolved_at=_now())
+            record["postmortem"] = postmortem.build(record)
+        postmortem.save(plan_id, record["postmortem"])
+        return {"plan_id": plan_id, "status": status, "execution": execution, "verification": verification,
+                "postmortem_url": f"/api/postmortems/{plan_id}"}
+
+    def postmortems(self) -> list[dict]:
+        with self._lock:
+            done = [r for r in self._plans.values() if r.get("postmortem")]
+        return [{"id": r["plan"]["plan_id"], "title": r["plan"]["title"], "status": r["plan"]["status"],
+                 "resolved_at": r["resolved_at"], "approved_by": r.get("approved_by")}
+                for r in sorted(done, key=lambda r: r["resolved_at"], reverse=True)]

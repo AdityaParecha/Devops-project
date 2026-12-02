@@ -1,11 +1,27 @@
-# Scrapes the shop's /metrics (request counts and latency histograms) on the Backend server.
-# Prometheus can't read .env: if the backend's Tailscale IP changes, update the target below.
+# Prometheus can't read .env: if a server's Tailscale IP changes, update the targets below.
 global:
   scrape_interval: 5s
   evaluation_interval: 5s
 scrape_configs:
+  # The shop's own /metrics on the Backend (request counts and latency histograms).
   - job_name: shop
     metrics_path: /metrics
     static_configs:
       - targets: ["100.91.119.65:8000"]
         labels: {host: Backend}
+
+  # SLO probe: the shop's health page through nginx on the Frontend, every 15 s.
+  - job_name: shop_probe
+    scrape_interval: 15s
+    metrics_path: /probe
+    params:
+      module: [shop_healthy]
+    static_configs:
+      - targets: ["http://100.126.108.27/api/health"]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox:9115

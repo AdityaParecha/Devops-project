@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AIOps Control Center</title>
-<link rel="stylesheet" href="/static/style.css?v=4">
+<link rel="stylesheet" href="/static/style.css?v=6">
 </head>
 <body>
 <div class="wrap">
@@ -15,12 +15,24 @@
       <div class="chips" id="chips"></div>
     </div>
     <div class="actions">
+      <label class="operator">Operator <input id="operator" placeholder="your name" maxlength="40"></label>
       <span class="chip" id="shopChip"><i></i><span>Checking shop…</span></span>
       <a class="btn sm" id="shopLink" target="_blank" rel="noreferrer">Open shop ↗</a>
       <a class="btn sm" id="grafanaLink" target="_blank" rel="noreferrer">Grafana ↗</a>
       <button class="btn danger sm" id="restoreAll">↺ Restore everything</button>
     </div>
   </header>
+
+  <section class="card row slo" id="slo">
+    <div class="hd"><h2>Availability SLO · 99.9% over 30 days</h2><span class="note" id="sloNote">loading…</span></div>
+    <div class="bd slo-grid">
+      <div><div class="k">Availability</div><div class="v" id="slo_avail">—</div><div class="note">target 99.9%</div></div>
+      <div><div class="k">Error budget left</div><div class="v" id="slo_budget">—</div>
+        <div class="bar"><i id="slo_bar" style="width:100%"></i></div><div class="note" id="slo_down">—</div></div>
+      <div><div class="k">Burn rate (1 h / 5 min)</div><div class="v" id="slo_burn">—</div><div class="note">1× = exactly on budget</div></div>
+      <div><div class="k">Alert</div><div class="v" id="slo_alert">—</div><div class="note">page if over 14.4× in both windows</div></div>
+    </div>
+  </section>
 
   <section class="row r3" id="servers"></section>
 
@@ -49,6 +61,26 @@
     </div>
   </section>
 
+  <section class="card row" style="display:block" id="loadCard">
+    <div class="hd"><h2>User load simulator</h2><span class="note">virtual shoppers browse the shop through nginx · 1–5 s between clicks · auto-stops after 10 min</span></div>
+    <div class="bd load">
+      <div class="load-btns" id="loadBtns">
+        <button class="btn sm" data-users="0">■ Stop</button>
+        <button class="btn sm" data-users="5">5 users</button>
+        <button class="btn sm" data-users="15">15 users</button>
+        <button class="btn sm" data-users="30">30 users</button>
+        <button class="btn sm" data-users="50">50 users</button>
+      </div>
+      <div class="load-stats">
+        <div><div class="k">Active users</div><div class="v" id="ld_users">0</div></div>
+        <div><div class="k">Simulated req/s</div><div class="v" id="ld_rps">0.0</div></div>
+        <div><div class="k">Requests sent</div><div class="v" id="ld_req">0</div></div>
+        <div><div class="k">Failed</div><div class="v" id="ld_err">0</div></div>
+        <div><div class="k">Stops in</div><div class="v" id="ld_left">—</div></div>
+      </div>
+    </div>
+  </section>
+
   <section class="card row" style="display:block">
     <div class="hd"><h2>Live telemetry</h2><span class="note">Prometheus + Zabbix · every 3 s</span></div>
     <div class="bd charts">
@@ -68,12 +100,19 @@
       <div class="bd"><div class="stream" id="timeline"><div class="empty">Nothing yet.</div></div></div></div>
   </section>
 
+  <section class="row r2e">
+    <div class="card"><div class="hd"><h2>Incident reports</h2><span class="note">auto-written after every fix</span></div>
+      <div class="bd"><div class="stream short" id="postmortems"><div class="empty">No incidents fixed yet.</div></div></div></div>
+    <div class="card"><div class="hd"><h2>Audit trail</h2><span class="note">who did what · stored in SQLite</span></div>
+      <div class="bd"><div class="stream short" id="audit"><div class="empty">No actions yet.</div></div></div></div>
+  </section>
+
   <section class="card" id="grafanaCard">
     <div class="hd"><h2>Grafana · infrastructure dashboard</h2><a class="note" id="grafanaLink2" target="_blank" rel="noreferrer">open full dashboard ↗</a></div>
     <iframe id="grafanaFrame" title="Grafana dashboard" loading="lazy"></iframe>
   </section>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="/static/app.js?v=4"></script>
+<script src="/static/app.js?v=6"></script>
 </body>
 </html>
