@@ -46,10 +46,6 @@ class AgentDiagnosis:
             "warnings": self.warnings,
             "tokens": self.tokens,
             "tier": self.tier,
-            "prompt_eval_count": self.tokens.get("prompt_eval_count"),
-            "eval_count": self.tokens.get("eval_count"),
-            "total_duration": self.tokens.get("total_duration"),
-            "duration_seconds": self.tokens.get("duration_seconds"),
         }
 
 

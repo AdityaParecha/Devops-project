@@ -23,7 +23,7 @@ import requests
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from app.config import settings  # noqa: E402  (loads .env)
-from app.agent.verifier import Verifier  # noqa: E402
+from app.agent.ssh import run as ssh  # noqa: E402  (the agent's own SSH settings)
 
 API = "http://127.0.0.1:8001"
 TOKEN = next((l.split("=", 1)[1].strip() for l in (ROOT / ".env").read_text().splitlines()
@@ -106,7 +106,6 @@ EXPLANATION_KEYWORDS = {
     "backend_monitoring_down": ["monitoring", "zabbix", "alloy", "agent", "stale"],
 }
 
-ssh = Verifier(None, None)._ssh  # reuse the agent's own SSH settings
 
 
 def shop_healthy() -> bool:

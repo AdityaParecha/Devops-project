@@ -1,4 +1,5 @@
-# Scrapes the shop's /metrics (request counts and latency histograms).
+# Scrapes the shop's /metrics (request counts and latency histograms) on the Backend server.
+# Prometheus can't read .env: if the backend's Tailscale IP changes, update the target below.
 global:
   scrape_interval: 5s
   evaluation_interval: 5s
@@ -6,5 +7,5 @@ scrape_configs:
   - job_name: shop
     metrics_path: /metrics
     static_configs:
-      - targets: ["host.containers.internal:8000"]
+      - targets: ["100.91.119.65:8000"]
         labels: {host: Backend}
