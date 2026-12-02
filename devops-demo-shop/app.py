@@ -1,6 +1,7 @@
-import logging, os, time
-from contextlib import contextmanager
+import asyncio, logging, os, time
+from contextlib import asynccontextmanager, contextmanager
 import psycopg
+from starlette.concurrency import run_in_threadpool
 try:
     from psycopg_pool import ConnectionPool
 except ImportError:  # fallback if psycopg_pool is not installed
@@ -18,7 +19,25 @@ log = logging.getLogger("devops-shop")
 REQ = Counter("app_http_requests_total","HTTP requests",["method","path","status"])
 LAT = Histogram("app_http_request_duration_seconds","HTTP latency",["method","path"])
 ORD = Counter("app_orders_created_total","Orders created")
-app = FastAPI(title="DevOps Demo Shop")
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    """Create tables on startup; the database may still be booting, so retry for ~40 s."""
+    last = None
+    for _ in range(20):
+        try:
+            await run_in_threadpool(init_db)
+            break
+        except Exception as e:
+            last = e
+            await asyncio.sleep(2)
+    else:
+        raise last
+    yield
+
+
+app = FastAPI(title="DevOps Demo Shop", lifespan=lifespan)
 
 _POOL = ConnectionPool(DB, min_size=1, max_size=10, kwargs={"connect_timeout": 3}, open=False) if ConnectionPool else None
 
@@ -47,14 +66,6 @@ def init_db():
                 cur.executemany("INSERT INTO products(name,price) VALUES(%s,%s)", [
                     ("Laptop Stand",2499),("Mechanical Keyboard",5999),("Wireless Mouse",1499),("USB-C Hub",1999)])
     log.info("database initialized")
-
-@app.on_event("startup")
-def startup():
-    last=None
-    for _ in range(20):
-        try: init_db(); return
-        except Exception as e: last=e; time.sleep(2)
-    raise last
 
 class OrderIn(BaseModel):
     product_id:int=Field(gt=0)
