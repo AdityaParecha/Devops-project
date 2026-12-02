@@ -1,0 +1,81 @@
+name: CD - deploy shop
+
+# Deploys devops-demo-shop to the Backend EC2 server.
+#   test -> (a human approves in the "production" environment) -> deploy -> verify through nginx
+# The servers are only reachable inside our Tailscale network, so the runner joins it for this job only.
+on:
+  push:
+    branches: [main]
+    paths: ["devops-demo-shop/**", "infra/aws/deploy_shop.sh"]
+  workflow_dispatch:  # "Run workflow" button for a manual deploy
+
+concurrency:
+  group: deploy-shop  # never two deploys at once
+  cancel-in-progress: false
+
+env:
+  BACKEND_HOST: 100.91.119.65   # Tailscale IPs (not secret; same as prometheus.yml)
+  FRONTEND_HOST: 100.126.108.27
+  SSH_USER: ubuntu
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install and check the shop
+        run: |
+          pip install -r devops-demo-shop/requirements.txt
+          python -m py_compile devops-demo-shop/app.py
+      - name: Agent unit tests
+        run: |
+          pip install -r devops-monitoring/requirements.txt
+          pytest -q devops-monitoring/tests/test_agent_unit.py
+      - name: The shop image builds
+        run: docker build -t devops-demo-shop:ci ./devops-demo-shop
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: production  # add yourself as a required reviewer: nothing deploys without a click
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Join the Tailscale network (temporary, tagged tag:ci)
+        uses: tailscale/github-action@v3
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+
+      - name: Load the SSH key
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "${{ secrets.EC2_SSH_KEY }}" > ~/.ssh/ec2.pem
+          chmod 600 ~/.ssh/ec2.pem
+          ssh-keyscan -H "$BACKEND_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Copy the shop code and deploy script to the Backend
+        run: |
+          SSH="ssh -i $HOME/.ssh/ec2.pem"
+          rsync -az --delete -e "$SSH" devops-demo-shop/ "$SSH_USER@$BACKEND_HOST:~/devops-demo-shop/"
+          rsync -az -e "$SSH" infra/aws/deploy_shop.sh "$SSH_USER@$BACKEND_HOST:~/deploy_shop.sh"
+
+      - name: Build, restart, health-check (auto-rollback on failure)
+        run: ssh -i ~/.ssh/ec2.pem "$SSH_USER@$BACKEND_HOST" "bash ~/deploy_shop.sh ~/devops-demo-shop"
+
+      - name: Verify like a real visitor (through nginx on the Frontend)
+        run: |
+          for i in $(seq 1 10); do
+            curl -fs -m 5 "http://$FRONTEND_HOST/api/health" | tee /dev/stderr | grep -q '"database":"healthy"' && exit 0
+            sleep 3
+          done
+          echo "Shop is not healthy through nginx" && exit 1
+
+      - name: Remove the SSH key
+        if: always()
+        run: rm -f ~/.ssh/ec2.pem

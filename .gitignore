@@ -22,3 +22,9 @@ Thumbs.db
 *.tar.gz
 *.sql
 *.log
+
+# Local databases / runtime data
+*.db
+
+# Generated at runtime
+devops-monitoring/postmortems/

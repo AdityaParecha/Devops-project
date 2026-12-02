@@ -144,6 +144,10 @@ database)
 CREATE TABLE IF NOT EXISTS products(id SERIAL PRIMARY KEY,name TEXT NOT NULL,price NUMERIC(10,2) NOT NULL);
 CREATE TABLE IF NOT EXISTS orders(id SERIAL PRIMARY KEY,product_id INT REFERENCES products(id),quantity INT NOT NULL,total NUMERIC(10,2) NOT NULL,created_at TIMESTAMPTZ DEFAULT NOW());
 INSERT INTO products(name,price) SELECT * FROM (VALUES ('Laptop Stand',2499),('Mechanical Keyboard',5999),('Wireless Mouse',1499),('USB-C Hub',1999)) v WHERE NOT EXISTS (SELECT 1 FROM products);
+-- Log every write (orders) and any query slower than 500 ms, so they show up in Loki/Grafana.
+ALTER SYSTEM SET log_statement = 'mod';
+ALTER SYSTEM SET log_min_duration_statement = 500;
+SELECT pg_reload_conf();
 SQL
   ;;
 backend)

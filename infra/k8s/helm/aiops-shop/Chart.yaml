@@ -1,6 +1,0 @@
-apiVersion: v2
-name: aiops-shop
-description: Three-tier Nimbus DevOps Demo Shop with PostgreSQL StatefulSet and HPA autoscaling
-type: application
-version: 0.1.0
-appVersion: "1.0.0"

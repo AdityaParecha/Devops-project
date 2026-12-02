@@ -1,4 +1,4 @@
-name: DevSecOps CI
+name: CI
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 jobs:
-  test-and-lint:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,46 +22,29 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r devops-demo-shop/requirements.txt
           pip install -r devops-monitoring/requirements.txt
-          pip install -r ai_devops_monitoring_refactor/requirements.txt
 
-      - name: Python syntax check
+      - name: Syntax check
         run: |
           python -m py_compile devops-demo-shop/app.py
-          python -m py_compile devops-monitoring/app/main.py devops-monitoring/app/config.py devops-monitoring/app/demo.py
-          python -m py_compile devops-monitoring/app/agent/*.py
+          python -m compileall -q devops-monitoring/app
 
-      - name: Validate Kubernetes manifests YAML
-        run: |
-          python -c "import yaml; docs=list(yaml.safe_load_all(open('infra/k8s/manifests/all-in-one.yaml'))); assert len(docs) >= 6; print('K8s manifests valid:', [d['kind'] for d in docs if d])"
+      - name: Unit tests
+        run: pytest -v devops-monitoring/tests/test_agent_unit.py
 
-      - name: Run unit tests (pytest)
-        run: |
-          pytest -v devops-monitoring/tests/test_agent_unit.py
-          PYTHONPATH=ai_devops_monitoring_refactor pytest -v ai_devops_monitoring_refactor/tests
-
-  container-security-trivy:
+  container-scan:
     runs-on: ubuntu-latest
-    needs: test-and-lint
+    needs: test
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build devops-demo-shop container image
+      - name: Build the shop image
         run: docker build -t devops-demo-shop-app:ci ./devops-demo-shop
 
-      - name: Trivy vulnerability scan (container image)
+      - name: Trivy vulnerability scan
         uses: aquasecurity/trivy-action@0.28.0
         with:
           image-ref: "devops-demo-shop-app:ci"
           format: "table"
           exit-code: "1"
           ignore-unfixed: true
-          severity: "CRITICAL,HIGH"
-
-      - name: Trivy filesystem & misconfiguration scan
-        uses: aquasecurity/trivy-action@0.28.0
-        with:
-          scan-type: "fs"
-          scan-ref: "."
-          format: "table"
-          exit-code: "0"
           severity: "CRITICAL,HIGH"
